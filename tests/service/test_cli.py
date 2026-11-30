@@ -50,14 +50,16 @@ def test_env_isolates_sessions(tmp_path):
     assert first.env["PYTHONWARNINGS"] == "ignore::SyntaxWarning"
 
 
-def test_login_args_plain_host(tmp_path):
+def test_login_args_have_no_group(tmp_path):
+    # Without -g OMERO accepts the login and `sessions group` then says
+    # whether the group is missing or the user is not a member (R41).
     runner = FakeRunner(ok(), ok(), ok("ExperimenterGroup:5"), ok("lab"))
     make_cli(tmp_path, runner).login("h", "lab", "alice", "pw")
 
     assert runner.calls[0][0] == [
-        "omero", "login", "-u", "alice", "-s", "h", "-p", "4064",
-        "-g", "lab", "-w", "pw",
+        "omero", "login", "-u", "alice", "-s", "h", "-p", "4064", "-w", "pw",
     ]  # fmt: skip
+    assert runner.calls[1][0][1:] == ["sessions", "group", "lab"]
 
 
 def test_login_credentials_refused_hides_token_and_password(tmp_path):

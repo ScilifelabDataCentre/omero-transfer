@@ -101,15 +101,18 @@ class OmeroCli:
         return self.runner([self.omero_bin, *args], self.env)
 
     def login(self, host: str, group: str, user: str, password: str) -> None:
-        """Log in once and pin the session to ``group`` (common.sh omero_login)."""
+        """Log in once, then switch to ``group`` and check it (common.sh omero_login).
+
+        Unlike common.sh this does not pass -g: with -g OMERO refuses a
+        missing group or a non-member as a plain login failure, while
+        ``select_group`` can tell those apart (Jira: show which is wrong).
+        """
         where = host_only(host)
         result = self.run(
             "login",
             "-u",
             user,
             *server_args(host, self.default_port),
-            "-g",
-            group,
             "-w",
             password,
         )

@@ -8,6 +8,9 @@ class FakeOmero:
     def __init__(self):
         self.calls = []  # (session_dir, args)
         self.refuse_login = False
+        self.refuse_users = set()
+        self.bad_groups = {}  # group -> omero output of the failed switch
+        self.usage = CommandResult(0, "1000\n")
         self.alive = True
         self.group = "lab"
         self.stream_lines = []
@@ -18,14 +21,19 @@ class FakeOmero:
         args = list(args)[1:]
         self.calls.append((env["OMERO_SESSIONDIR"], args))
         if args[0] == "login":
-            if self.refuse_login:
+            if self.refuse_login or args[args.index("-u") + 1] in self.refuse_users:
                 return CommandResult(1, "", "Password check failed")
-            self.group = args[args.index("-g") + 1]
             return CommandResult(0, "", "Created session")
         if args[:2] == ["sessions", "group"]:
+            if len(args) == 3:
+                if args[2] in self.bad_groups:
+                    return CommandResult(1, "", self.bad_groups[args[2]])
+                self.group = args[2]
             if not self.alive:
                 return CommandResult(1, "", "No session")
             return CommandResult(0, "ExperimenterGroup:5\n")
+        if args[:2] == ["fs", "usage"]:
+            return self.usage
         if args[:2] == ["obj", "get"]:
             return CommandResult(0, f"{self.group}\n")
         return CommandResult(0, "")

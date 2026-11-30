@@ -1,6 +1,11 @@
 import pytest
 
-from omero_transfer.objects import InvalidObject, object_type, validate_object
+from omero_transfer.objects import (
+    InvalidObject,
+    expand_ids,
+    object_type,
+    validate_object,
+)
 
 
 @pytest.mark.parametrize(
@@ -53,3 +58,8 @@ def test_error_message_matches_the_script():
 
 def test_object_type_is_the_part_before_the_colon():
     assert object_type("Plate:2") == "Plate"
+
+
+def test_expand_ids():
+    assert expand_ids("Image:19-21,30") == [19, 20, 21, 30]
+    assert expand_ids(" Dataset:1 ") == [1]

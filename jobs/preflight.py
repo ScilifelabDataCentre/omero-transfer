@@ -1,0 +1,154 @@
+"""The checks run when a user submits a transfer (Jira user flow, step 3).
+
+Each failure is keyed by the form field it belongs to, so the page can show
+it next to that field. Passwords are only ever arguments here: the source
+session that the checks create is handed to ``submit_job``, the target one
+is logged out (the target is logged in again before unpack).
+"""
+
+import shutil
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+from django.conf import settings
+from django.db.models import Sum
+
+from jobs.models import TransferJob
+from jobs.tasks import human_size
+from omero_transfer.errors import (
+    CredentialsRefused,
+    GroupMismatch,
+    GroupNotFound,
+    GroupSwitchFailed,
+    NotGroupMember,
+    OmeroError,
+)
+from omero_transfer.hosts import host_only, is_reachable
+from omero_transfer.objects import object_type
+from omero_transfer.secrets import mask
+from omero_transfer.usage import ObjectNotReadable, object_usage
+
+Kind = Literal["password", "token"]
+_GROUP_ERRORS = (GroupNotFound, NotGroupMember, GroupMismatch, GroupSwitchFailed)
+
+
+@dataclass(frozen=True)
+class Credentials:
+    user: str
+    password: str = field(repr=False)
+    kind: Kind = "password"
+
+
+def credentials(kind: Kind, user: str, password: str, token: str) -> Credentials:
+    """An SSO session token is passed as both username and password (C15)."""
+    if kind == "token":
+        return Credentials(token, token, "token")
+    return Credentials(user, password)
+
+
+class PreflightFailed(Exception):
+    def __init__(self, errors: dict[str, str]) -> None:
+        super().__init__("; ".join(errors.values()))
+        self.errors = errors
+
+
+@dataclass(frozen=True)
+class Checked:
+    source_session: Path
+    estimated_bytes: int
+    warnings: list[str]
+    notes: list[str]
+
+
+def field_errors(side: str, error: OmeroError, creds: Credentials) -> dict[str, str]:
+    """The form field an OMERO login or group error belongs to, and its message."""
+    if isinstance(error, CredentialsRefused):
+        name = "token" if creds.kind == "token" else "user"
+    elif isinstance(error, _GROUP_ERRORS):
+        name = "group"
+    else:
+        name = "server"
+    message = mask(str(error).splitlines()[0], [creds.password])
+    return {f"{side}_{name}": message}
+
+
+def preflight(spec, source: Credentials, target: Credentials) -> Checked:
+    sides = (
+        ("source", spec.source, spec.source_group, source),
+        ("target", spec.target, spec.target_group, target),
+    )
+    errors: dict[str, str] = {}
+    for side, server, _, _ in sides:
+        if not is_reachable(server.host, server.port):
+            errors[f"{side}_server"] = (
+                f"{host_only(server.host)}:{server.effective_port} is not reachable. "
+                "Check the hostname and that the server is reachable from your network."
+            )
+    if errors:
+        raise PreflightFailed(errors)
+
+    root = Path(settings.TRANSFER_ARCHIVE_ROOT)
+    clis = {}
+    for side, server, _, _ in sides:
+        session = root / f"preflight-{uuid.uuid4().hex}"
+        session.mkdir(mode=0o700)
+        clis[side] = server.cli(session)
+
+    passed = False
+    try:
+        for side, server, group, creds in sides:
+            try:
+                clis[side].login(server.host, group, creds.user, creds.password)
+            except OmeroError as error:
+                errors.update(field_errors(side, error, creds))
+        if errors:
+            raise PreflightFailed(errors)
+
+        try:
+            estimate = object_usage(clis["source"], spec.object_spec)
+        except ObjectNotReadable as error:
+            raise PreflightFailed({"object_spec": str(error)}) from error
+        except OmeroError as error:
+            raise PreflightFailed({"object_spec": mask(str(error))}) from error
+
+        # pack writes the files, zips them, then deletes the files: ~2x at peak.
+        needed = 2 * estimate
+        free = shutil.disk_usage(root).free - 2 * _reserved_bytes()
+        if needed > free:
+            raise PreflightFailed(
+                {
+                    "__all__": "Not enough space for this transfer: needs about "
+                    f"{human_size(needed)}, {human_size(max(free, 0))} free."
+                }
+            )
+
+        warnings = []
+        if object_type(spec.object_spec) in ("Plate", "Screen"):
+            warnings.append(
+                "Plates and Screens need omero.policy.binary_access relaxed on "
+                f"{host_only(spec.source.host)}, or pack will fail"
+            )
+        notes = [
+            f"estimated archive size: {human_size(estimate)}; "
+            f"free space on the archive volume: {human_size(max(free, 0))}",
+            *warnings,
+        ]
+        passed = True
+        return Checked(clis["source"].session_dir, estimate, warnings, notes)
+    finally:
+        _discard(clis["target"])
+        if not passed:
+            _discard(clis["source"])
+
+
+def _reserved_bytes() -> int:
+    """Space promised to jobs that have not finished packing yet."""
+    pending = TransferJob.objects.filter(status__in=("queued", "packing"))
+    return pending.aggregate(total=Sum("estimated_bytes"))["total"] or 0
+
+
+def _discard(cli) -> None:
+    cli.logout()
+    shutil.rmtree(cli.session_dir, ignore_errors=True)

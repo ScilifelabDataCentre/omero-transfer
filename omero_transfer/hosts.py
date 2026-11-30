@@ -5,6 +5,7 @@ Plain string operations on purpose: urllib.parse reads a scheme-less
 """
 
 import re
+import socket
 
 DEFAULT_PORT = 4064
 
@@ -40,3 +41,16 @@ def server_args(host: str, default_port: int = DEFAULT_PORT) -> list[str]:
     if "://" not in host and not _TRAILING_PORT.search(host):
         args += ["-p", str(default_port)]
     return args
+
+
+def is_reachable(
+    host: str, default_port: int = DEFAULT_PORT, timeout: float = 5.0
+) -> bool:
+    """Whether the OMERO port accepts a connection (check.sh: nc -z -w 5)."""
+    try:
+        with socket.create_connection(
+            (host_only(host), host_port(host, default_port)), timeout
+        ):
+            return True
+    except OSError:
+        return False

@@ -28,3 +28,12 @@ def validate_object(value: str) -> str:
 def object_type(value: str) -> str:
     """Return the type before the colon, e.g. "Plate" for "Plate:2"."""
     return value.split(":", 1)[0]
+
+
+def expand_ids(value: str) -> list[int]:
+    """The IDs an object string names: ``Image:19-21,30`` -> [19, 20, 21, 30]."""
+    ids: list[int] = []
+    for part in validate_object(value).split(":", 1)[1].split(","):
+        first, _, last = part.partition("-")
+        ids.extend(range(int(first), int(last or first) + 1))
+    return ids

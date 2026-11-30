@@ -2,7 +2,14 @@
 
 import pytest
 
-from omero_transfer.errors import CredentialsRefused, LoginFailed
+from omero_transfer.cli import OmeroCli
+from omero_transfer.errors import (
+    CredentialsRefused,
+    GroupNotFound,
+    LoginFailed,
+    NotGroupMember,
+)
+from omero_transfer.usage import ObjectNotReadable, object_usage
 
 from .conftest import HOST
 
@@ -25,15 +32,29 @@ def test_unknown_user_is_refused_credentials(cli, omero_users):
         cli.login(HOST, "dst-lab", "nobody", "whatever")
 
 
-def test_non_member_fails_at_login(cli, omero_users):
-    # With -g, OMERO rejects the login itself, as it does for the scripts.
-    with pytest.raises(LoginFailed):
+def test_non_member_is_not_group_member(cli, omero_users):
+    with pytest.raises(NotGroupMember):
         cli.login(HOST, "dst-lab", "bob", omero_users["bob"])
 
 
-def test_missing_group_fails_at_login(cli, omero_users):
-    with pytest.raises(LoginFailed):
+def test_missing_group_is_group_not_found(cli, omero_users):
+    with pytest.raises(GroupNotFound):
         cli.login(HOST, "no-such-group", "alice", omero_users["alice"])
+
+
+def test_unreadable_object(cli, omero_users):
+    alice = OmeroCli(cli.session_dir.parent / "alice")
+    alice.login(HOST, "src-lab", "alice", omero_users["alice"])
+    try:
+        dataset = alice.run("obj", "new", "Dataset", "name=private").stdout.strip()
+        assert object_usage(alice, dataset) == 0
+    finally:
+        alice.logout()
+
+    cli.login(HOST, "src-lab", "bob", omero_users["bob"])
+    with pytest.raises(ObjectNotReadable) as caught:
+        object_usage(cli, dataset)
+    assert caught.value.object_id == dataset
 
 
 def test_unreachable_server_is_not_a_credential_failure(cli, omero_users):

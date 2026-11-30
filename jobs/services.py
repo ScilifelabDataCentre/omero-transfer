@@ -7,8 +7,8 @@ session dir, where the worker (and the scheduler's keepalive) pick it up.
 
 import shutil
 from dataclasses import dataclass
+from pathlib import Path
 
-from django.db import transaction
 from django.utils import timezone
 
 from jobs import audit, queue
@@ -37,46 +37,53 @@ class JobSpec:
     estimated_bytes: int | None = None
 
 
-def submit_job(owner, spec: JobSpec, source_user: str, source_password: str):
+def submit_job(
+    owner,
+    spec: JobSpec,
+    source_user_label: str,
+    source_session: Path,
+    *,
+    notes: list[str] | tuple[str, ...] = (),
+):
+    """Queue a job whose preflight passed; ``source_session`` is its live login."""
     try:
         object_spec = validate_object(spec.object_spec)
     except InvalidObject as error:
         raise ValueError(str(error)) from error
 
-    with transaction.atomic():
-        job = TransferJob.objects.create(
-            owner=owner,
-            source=spec.source,
-            target=spec.target,
-            source_group=spec.source_group,
-            target_group=spec.target_group,
-            source_user_label=user_label(source_user),
-            object_spec=object_spec,
-            merge=spec.merge,
-            estimated_bytes=spec.estimated_bytes,
-        )
-        _make_workdir(job)
-        try:
-            spec.source.cli(job.session_dir("source")).login(
-                spec.source.host, spec.source_group, source_user, source_password
-            )
-        except OmeroError:
-            delete_workdir(job)
-            raise
-        audit.record("job_submitted", actor=owner, job=job, object=object_spec)
+    job = TransferJob.objects.create(
+        owner=owner,
+        source=spec.source,
+        target=spec.target,
+        source_group=spec.source_group,
+        target_group=spec.target_group,
+        source_user_label=source_user_label,
+        object_spec=object_spec,
+        merge=spec.merge,
+        estimated_bytes=spec.estimated_bytes,
+    )
+    job.workdir.mkdir(mode=0o700, parents=True)
+    job.workdir.chmod(0o700)  # mkdir's mode is reduced by the umask
+    job.session_dir("source").parent.mkdir()
+    Path(source_session).rename(job.session_dir("source"))
+    job.log_many(list(notes))
+    audit.record("job_submitted", actor=owner, job=job, object=object_spec)
     job.rq_job_id = queue.enqueue("jobs.tasks.run_pack", job.pk)
     job.save(update_fields=["rq_job_id"])
     return job
 
 
-def provide_target_login(job: TransferJob, actor, user: str, password: str) -> None:
+def provide_target_login(job: TransferJob, actor, creds) -> None:
+    """Log in to the target before unpack (C6); ``creds`` is a preflight.Credentials."""
     _require(job, "awaiting_target_login")
     if not job.archive_path.exists():
         raise ArchiveMissing("the archive is gone; submit the transfer again")
     target_dir = job.session_dir("target")
     target_dir.mkdir(parents=True, exist_ok=True)
-    job.target.cli(target_dir).login(job.target.host, job.target_group, user, password)
-    job.move_to("unpacking", target_user_label=user_label(user))
+    job.target.cli(target_dir).login(
+        job.target.host, job.target_group, creds.user, creds.password
+    )
+    job.move_to("unpacking", target_user_label=user_label(creds.user))
     audit.record("target_login", actor=actor, job=job)
     job.rq_job_id = queue.enqueue("jobs.tasks.run_unpack", job.pk)
     job.save(update_fields=["rq_job_id"])
@@ -168,12 +175,6 @@ def logout_sessions(job: TransferJob) -> None:
 
 def delete_workdir(job: TransferJob) -> None:
     shutil.rmtree(job.workdir, ignore_errors=True)
-
-
-def _make_workdir(job: TransferJob) -> None:
-    job.workdir.mkdir(mode=0o700, parents=True)
-    job.workdir.chmod(0o700)  # mkdir's mode is reduced by the umask
-    job.session_dir("source").mkdir(parents=True)
 
 
 def _require(job: TransferJob, status: str) -> None:

@@ -1,11 +1,9 @@
-from pathlib import Path
-
 import pytest
 
 from jobs import services
-from jobs.models import AuditEvent, JobLogLine, TransferJob
+from jobs.models import AuditEvent, TransferJob
+from jobs.preflight import Credentials
 from jobs.services import ArchiveMissing, JobSpec
-from omero_transfer.errors import CredentialsRefused
 
 PASSWORD = "s3cret-pw"
 
@@ -18,8 +16,14 @@ def spec(source, target):
     )  # fmt: skip
 
 
-def submit(user, spec):
-    return services.submit_job(user, spec, "alice", PASSWORD)
+def submit(user, spec, notes=()):
+    """submit_job after a successful preflight: the source session exists."""
+    from django.conf import settings
+
+    session = settings.TRANSFER_ARCHIVE_ROOT / "preflight-test"
+    session.mkdir()
+    (session / "session-file").write_text("key")
+    return services.submit_job(user, spec, "alice", session, notes=notes)
 
 
 def at_awaiting_target_login(job):
@@ -30,14 +34,12 @@ def at_awaiting_target_login(job):
     return job
 
 
-def test_submit_logs_in_and_enqueues(user, spec, omero, enqueued):
+def test_submit_moves_session_into_job(user, spec, omero, enqueued, archive_root):
     job = submit(user, spec)
 
-    assert omero.calls[0] == (
-        str(job.session_dir("source")),
-        ["login", "-u", "alice", "-s", "src.example.org", "-p", "4064",
-         "-g", "src-lab", "-w", PASSWORD],
-    )  # fmt: skip
+    assert (job.session_dir("source") / "session-file").read_text() == "key"
+    assert not (archive_root / "preflight-test").exists()
+    assert omero.calls == []  # no second login
     assert enqueued == [("jobs.tasks.run_pack", job.pk)]
     job.refresh_from_db()
     assert job.status == "queued"
@@ -48,47 +50,25 @@ def test_submit_logs_in_and_enqueues(user, spec, omero, enqueued):
     assert job.workdir.stat().st_mode & 0o777 == 0o700
 
 
-def test_submit_does_not_log_out(user, spec, omero, enqueued):
-    submit(user, spec)
-
-    assert "logout" not in omero.commands()
-
-
-def test_submit_refused_login_leaves_nothing(user, spec, omero, enqueued, archive_root):
-    omero.refuse_login = True
-
-    with pytest.raises(CredentialsRefused):
-        submit(user, spec)
-
-    assert TransferJob.objects.count() == 0
-    assert list(archive_root.iterdir()) == []
-    assert enqueued == []
-
-
-def test_submit_rejects_bad_object_before_login(user, spec, omero, enqueued):
+def test_submit_rejects_bad_object(user, spec, enqueued):
     bad = JobSpec(**{**spec.__dict__, "object_spec": "Dataset 1"})
 
     with pytest.raises(ValueError):
         submit(user, bad)
 
-    assert omero.calls == []
+    assert TransferJob.objects.count() == 0
 
 
-def test_password_not_stored(user, spec, omero, enqueued):
-    job = submit(user, spec)
+def test_submit_logs_notes(user, spec, enqueued):
+    job = submit(user, spec, notes=["estimated: 1 KiB"])
 
-    for model in (TransferJob, JobLogLine, AuditEvent):
-        for row in model.objects.values():
-            assert PASSWORD not in repr(row)
-    for path in Path(job.workdir).rglob("*"):
-        if path.is_file():
-            assert PASSWORD not in path.read_text(errors="replace")
+    assert job.lines.first().text == "estimated: 1 KiB"
 
 
 def test_target_login_moves_to_unpacking(job, user, omero, enqueued):
     at_awaiting_target_login(job)
 
-    services.provide_target_login(job, user, "bob", PASSWORD)
+    services.provide_target_login(job, user, Credentials("bob", PASSWORD))
 
     job.refresh_from_db()
     assert job.status == "unpacking"
@@ -100,7 +80,7 @@ def test_target_login_moves_to_unpacking(job, user, omero, enqueued):
 
 def test_target_login_wrong_state_raises(job, user, omero, enqueued):
     with pytest.raises(services.WrongState):
-        services.provide_target_login(job, user, "bob", PASSWORD)
+        services.provide_target_login(job, user, Credentials("bob", PASSWORD))
     assert omero.calls == []
 
 
@@ -108,7 +88,7 @@ def test_target_login_needs_archive(job, user, omero, enqueued):
     at_awaiting_target_login(job).archive_path.unlink()
 
     with pytest.raises(ArchiveMissing):
-        services.provide_target_login(job, user, "bob", PASSWORD)
+        services.provide_target_login(job, user, Credentials("bob", PASSWORD))
 
 
 def test_cancel_queued_is_immediate(job, user, omero):
