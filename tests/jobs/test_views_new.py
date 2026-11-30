@@ -146,3 +146,28 @@ def test_token_is_never_rendered(logged_in, form_data, monkeypatch):
 
     assert TOKEN.encode() not in response.content
     assert b"alice-pw" not in response.content
+
+
+@pytest.mark.parametrize("bad", ["Image:19-250000000", "Image:25-19"])
+def test_unreasonable_ranges_rejected_on_field(logged_in, form_data, bad):
+    form_data["object_spec"] = bad
+
+    form = logged_in.post("/jobs/new", form_data).context["form"]
+
+    assert "object_spec" in form.errors
+
+
+def test_new_transfer_hides_secrets_from_error_reports(logged_in, form_data):
+    form_data["object_spec"] = "bad"
+    request = logged_in.post("/jobs/new", form_data).wsgi_request
+
+    assert set(request.sensitive_post_parameters) == {
+        "source_password", "source_token", "target_password", "target_token",
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "url", ["/accounts/password_reset/", "/accounts/password_change/"]
+)
+def test_only_login_and_logout_pages_exist(client, db, url):
+    assert client.get(url).status_code == 404

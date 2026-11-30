@@ -3,7 +3,7 @@ from django import forms
 from jobs.models import OmeroServer
 from jobs.preflight import Credentials, credentials
 from jobs.services import JobSpec
-from omero_transfer.objects import InvalidObject, validate_object
+from omero_transfer.objects import InvalidObject, expand_ids, validate_object
 
 AUTH_CHOICES = [("password", "Username and password"), ("token", "SSO session token")]
 SIDES = ("source", "target")
@@ -75,7 +75,9 @@ class NewTransferForm(forms.Form):
 
     def clean_object_spec(self) -> str:
         try:
-            return validate_object(self.cleaned_data["object_spec"])
+            value = validate_object(self.cleaned_data["object_spec"])
+            expand_ids(value)  # rejects backwards and huge ranges
+            return value
         except InvalidObject as error:
             raise forms.ValidationError(str(error)) from error
 

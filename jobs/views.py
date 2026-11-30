@@ -3,6 +3,7 @@ from dataclasses import replace
 from django.contrib import messages
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_POST
 
 from jobs import checklist
@@ -43,6 +44,9 @@ def job_list(request):
     return render(request, "jobs/list.html", {"jobs": jobs})
 
 
+@sensitive_post_parameters(
+    "source_password", "source_token", "target_password", "target_token"
+)
 def new_transfer(request):
     form = NewTransferForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
@@ -128,6 +132,7 @@ def confirm(request, pk):
     )
 
 
+@sensitive_post_parameters("target_password", "target_token")
 @require_POST
 def target_login(request, pk):
     job = _own_job(request, pk)

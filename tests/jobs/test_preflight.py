@@ -173,3 +173,27 @@ def test_password_not_stored(spec, omero, reachable, user, enqueued):
     for path in job.workdir.rglob("*"):
         if path.is_file():
             assert "alice-pw" not in path.read_text(errors="replace")
+
+
+def test_target_token_session_is_not_killed(spec, omero, reachable, archive_root):
+    # Logging out a token login would end the user's OMERO.web session,
+    # and the same token is needed again before unpack.
+    run(spec, target=credentials("token", "", "", TOKEN))
+
+    assert [args for _, args in omero.calls if args == ["logout"]] == []
+    assert len(leftovers(archive_root)) == 1  # only the source session
+
+
+def test_space_counts_archives_waiting_to_unpack(
+    spec, omero, reachable, job, monkeypatch
+):
+    monkeypatch.setattr(
+        pf.shutil, "disk_usage", lambda p: type("U", (), {"free": 10_000})
+    )
+    omero.usage = CommandResult(0, "3000\n")  # needs 6000
+    TransferJob.objects.filter(pk=job.pk).update(
+        status="awaiting_target_login", archive_size_bytes=4500
+    )  # unpack extracts the zip next to it: 4500 more
+
+    with pytest.raises(PreflightFailed):
+        run(spec)

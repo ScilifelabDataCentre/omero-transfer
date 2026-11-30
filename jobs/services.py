@@ -84,8 +84,10 @@ def provide_target_login(job: TransferJob, actor, creds) -> None:
     try:
         cli.login(job.target.host, job.target_group, creds.user, creds.password)
     except OmeroError:
-        # A half-done login (e.g. wrong group) must not be reused next time.
-        cli.logout()
+        # A half-done login (e.g. wrong group) must not be reused next time;
+        # a token login is not logged out, that would end its OMERO.web session.
+        if creds.kind != "token":
+            cli.logout()
         shutil.rmtree(target_dir, ignore_errors=True)
         raise
     job.move_to("unpacking", target_user_label=user_label(creds.user))

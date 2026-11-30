@@ -63,3 +63,11 @@ def test_object_type_is_the_part_before_the_colon():
 def test_expand_ids():
     assert expand_ids("Image:19-21,30") == [19, 20, 21, 30]
     assert expand_ids(" Dataset:1 ") == [1]
+
+
+@pytest.mark.parametrize(
+    "bad", ["Image:19-250000000", "Image:25-19", "Image:1-6000,7000-12000"]
+)
+def test_expand_ids_rejects_unreasonable_ranges(bad):
+    with pytest.raises(InvalidObject):
+        expand_ids(bad)

@@ -193,3 +193,9 @@ def test_confirm_deletes_archive_and_completes(logged_in, job):
     job = reload(job)
     assert job.status == "completed"
     assert not job.workdir.exists()
+
+
+def test_target_login_hides_secrets_from_error_reports(logged_in, job):
+    request = logged_in.post(f"/jobs/{job.pk}/target-login", {}).wsgi_request
+
+    assert set(request.sensitive_post_parameters) == {"target_password", "target_token"}

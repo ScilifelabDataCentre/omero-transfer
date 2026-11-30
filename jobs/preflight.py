@@ -14,6 +14,7 @@ from typing import Literal
 
 from django.conf import settings
 from django.db.models import Sum
+from django.views.decorators.debug import sensitive_variables
 
 from jobs.models import TransferJob
 from jobs.tasks import human_size
@@ -74,6 +75,7 @@ def field_errors(side: str, error: OmeroError, creds: Credentials) -> dict[str, 
     return {f"{side}_{name}": message}
 
 
+@sensitive_variables("source", "target")
 def preflight(spec, source: Credentials, target: Credentials) -> Checked:
     sides = (
         ("source", spec.source, spec.source_group, source),
@@ -115,7 +117,7 @@ def preflight(spec, source: Credentials, target: Credentials) -> Checked:
 
         # pack writes the files, zips them, then deletes the files: ~2x at peak.
         needed = 2 * estimate
-        free = shutil.disk_usage(root).free - 2 * _reserved_bytes()
+        free = shutil.disk_usage(root).free - _reserved_bytes()
         if needed > free:
             raise PreflightFailed(
                 {
@@ -138,17 +140,31 @@ def preflight(spec, source: Credentials, target: Credentials) -> Checked:
         passed = True
         return Checked(clis["source"].session_dir, estimate, warnings, notes)
     finally:
-        _discard(clis["target"])
+        _discard(clis["target"], target)
         if not passed:
-            _discard(clis["source"])
+            _discard(clis["source"], source)
 
 
 def _reserved_bytes() -> int:
-    """Space promised to jobs that have not finished packing yet."""
-    pending = TransferJob.objects.filter(status__in=("queued", "packing"))
-    return pending.aggregate(total=Sum("estimated_bytes"))["total"] or 0
+    """Space other jobs will still take on the archive volume.
+
+    Not yet packed: ~2x the estimate (files, then the zip). Packed but not
+    yet unpacked: unpack extracts the zip next to it, ~1x the archive more.
+    """
+    jobs = TransferJob.objects
+    to_pack = jobs.filter(status__in=("queued", "packing")).aggregate(
+        total=Sum("estimated_bytes")
+    )["total"]
+    to_unpack = jobs.filter(
+        status__in=("awaiting_target_login", "unpacking"),
+        unpack_finished_at__isnull=True,
+    ).aggregate(total=Sum("archive_size_bytes"))["total"]
+    return 2 * (to_pack or 0) + (to_unpack or 0)
 
 
-def _discard(cli) -> None:
-    cli.logout()
+def _discard(cli, creds: Credentials) -> None:
+    # Logging out a token login would also end the user's OMERO.web session,
+    # which they need again (the same token is entered before unpack).
+    if creds.kind != "token":
+        cli.logout()
     shutil.rmtree(cli.session_dir, ignore_errors=True)

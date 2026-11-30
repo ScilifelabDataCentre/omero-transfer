@@ -30,10 +30,22 @@ def object_type(value: str) -> str:
     return value.split(":", 1)[0]
 
 
+MAX_IDS = 10_000
+
+
 def expand_ids(value: str) -> list[int]:
-    """The IDs an object string names: ``Image:19-21,30`` -> [19, 20, 21, 30]."""
-    ids: list[int] = []
+    """The IDs an object string names: ``Image:19-21,30`` -> [19, 20, 21, 30].
+
+    Ranges must go upwards and name at most MAX_IDS IDs in total, so a typo
+    such as ``Image:19-250000000`` is an input error, not a huge list.
+    """
+    ranges = []
     for part in validate_object(value).split(":", 1)[1].split(","):
         first, _, last = part.partition("-")
-        ids.extend(range(int(first), int(last or first) + 1))
-    return ids
+        start, end = int(first), int(last or first)
+        if end < start:
+            raise InvalidObject(f"the range {part} goes backwards; write {end}-{start}")
+        ranges.append(range(start, end + 1))
+    if sum(len(r) for r in ranges) > MAX_IDS:
+        raise InvalidObject(f"at most {MAX_IDS} IDs per transfer (got '{value}')")
+    return [i for r in ranges for i in r]
