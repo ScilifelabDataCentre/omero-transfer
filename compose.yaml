@@ -42,6 +42,20 @@ services:
     <<: *app
     command: ["python", "manage.py", "maintain"]
 
+  # Integration tests with Java, against the local OMERO:
+  #   docker compose --profile omero run --rm --build test
+  test:
+    profiles: [omero]
+    build:
+      context: .
+      target: test
+    platform: linux/amd64
+    environment:
+      OMERO_TEST_HOST: omero-server
+    command: ["pytest", "-m", "integration", "-q", "-p", "no:cacheprovider"]
+    depends_on:
+      - omero-server
+
   redis:
     image: redis:7-alpine
     # The queue only holds job ids; nothing needs to survive a restart on disk.

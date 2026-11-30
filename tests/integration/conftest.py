@@ -2,13 +2,17 @@
 
 Start it first:  docker compose --profile omero up -d
 Run with:        uv run --group web --group dev pytest -m integration -q
+Or, with Java (needed by unpack), inside Compose:
+                 docker compose --profile omero run --rm --build test
 """
+
+import os
 
 import pytest
 
 from omero_transfer.cli import OmeroCli
 
-HOST = "localhost"
+HOST = os.environ.get("OMERO_TEST_HOST", "localhost")
 ROOT_PASSWORD = "omero"  # throwaway default from compose.yaml
 
 
