@@ -1,8 +1,11 @@
 # syntax=docker/dockerfile:1
 # linux/amd64 only: zeroc-ice 3.6.5 has a Linux wheel for x86_64 and nothing else.
+# hadolint ignore=DL3029
 FROM --platform=linux/amd64 python:3.12-slim-bookworm
 
 # unpack runs `omero import`, which is the Java importer.
+# The bookworm tag already pins the distro; apt versions vanish after updates.
+# hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openjdk-17-jre-headless \
     && rm -rf /var/lib/apt/lists/*
@@ -22,11 +25,12 @@ WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --frozen --no-dev --group web
 
-# omero refuses to run as root, so everything from here on runs as "app".
+# omero refuses to run as root, so everything from here on runs as app (1000).
 RUN useradd --create-home --uid 1000 app \
     && mkdir -p /opt/omero-user \
     && chown app /opt/omero-user
-USER app
+# Numeric, so Kubernetes runAsNonRoot can verify it.
+USER 1000
 
 # Download the OMERO.java importer jars at build time, not on the first unpack.
 RUN omero import --fetch-jars 5.6.14
