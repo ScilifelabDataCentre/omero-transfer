@@ -26,7 +26,7 @@ def with_archive(job, status, **fields):
 
 
 def test_keepalive_touches_queued_sessions(queued, omero):
-    assert maintenance.keepalive_sessions() == 1
+    assert maintenance.keepalive_sessions({}) == 1
 
     assert omero.calls == [(str(queued.session_dir("source")), ["sessions", "group"])]
     assert reload(queued).status == "queued"
@@ -35,14 +35,17 @@ def test_keepalive_touches_queued_sessions(queued, omero):
 def test_keepalive_ignores_running_and_finished_jobs(job, omero):
     job.move_to("packing")
 
-    assert maintenance.keepalive_sessions() == 0
+    assert maintenance.keepalive_sessions({}) == 0
     assert omero.calls == []
 
 
 def test_keepalive_fails_job_whose_session_expired(queued, omero):
     omero.alive = False
+    strikes = {}
 
-    assert maintenance.keepalive_sessions() == 0
+    assert maintenance.keepalive_sessions(strikes) == 0
+    assert reload(queued).status == "queued"  # one failure may be a network blip
+    maintenance.keepalive_sessions(strikes)
 
     job = reload(queued)
     assert job.status == "failed"
@@ -58,7 +61,9 @@ def test_keepalive_sends_unpacking_back_to_login(job, omero):
     job.session_dir("target").mkdir(parents=True)
     omero.alive = False
 
-    maintenance.keepalive_sessions()
+    strikes = {}
+    maintenance.keepalive_sessions(strikes)
+    maintenance.keepalive_sessions(strikes)
 
     job = reload(job)
     assert job.status == "awaiting_target_login"
@@ -69,7 +74,7 @@ def test_keepalive_sends_unpacking_back_to_login(job, omero):
 def test_keepalive_leaves_started_unpack_alone(job, omero):
     job = with_archive(job, "unpacking", unpack_started_at=timezone.now())
 
-    assert maintenance.keepalive_sessions() == 0
+    assert maintenance.keepalive_sessions({}) == 0
     assert omero.calls == []
 
 
@@ -126,11 +131,82 @@ def test_expired_waiting_job_says_why(job):
     )
 
 
-def test_maintain_once_runs_both(monkeypatch):
+def test_maintain_once_runs_all(monkeypatch):
     ran = []
-    monkeypatch.setattr(maintenance, "keepalive_sessions", lambda: ran.append("k") or 0)
+    monkeypatch.setattr(
+        maintenance, "keepalive_sessions", lambda s: ran.append("k") or 0
+    )
+    monkeypatch.setattr(maintenance, "reconcile_with_queue", lambda: ran.append("r"))
     monkeypatch.setattr(maintenance, "purge_expired", lambda now: ran.append("p") or [])
 
     call_command("maintain", "--once")
 
-    assert ran == ["k", "p"]
+    assert ran == ["k", "r", "p"]
+
+
+def test_keepalive_success_resets_strikes(queued, omero):
+    strikes = {queued.pk: 1}
+
+    maintenance.keepalive_sessions(strikes)
+
+    assert strikes == {}
+
+
+@pytest.fixture
+def rq_state(monkeypatch, enqueued):
+    state = {"running": set(), "pending": set()}
+    monkeypatch.setattr("jobs.queue.running_job_ids", lambda: state["running"])
+    monkeypatch.setattr("jobs.queue.job_pending", lambda i: i in state["pending"])
+    return state
+
+
+def test_reconcile_fails_pack_whose_worker_died(job, omero, rq_state):
+    job.move_to("packing", rq_job_id="rq-dead")
+    job.workdir.mkdir(parents=True)
+
+    maintenance.reconcile_with_queue()
+
+    job = reload(job)
+    assert job.status == "failed"
+    assert job.error_message == "the worker stopped unexpectedly; see the log"
+    assert not job.workdir.exists()
+
+
+def test_reconcile_keeps_archive_of_dead_unpack(job, omero, rq_state):
+    now = timezone.now()
+    job = with_archive(
+        job, "unpacking", pack_finished_at=now, unpack_started_at=now, rq_job_id="x"
+    )
+
+    maintenance.reconcile_with_queue()
+
+    job = reload(job)
+    assert job.status == "failed"
+    assert job.archive_path.exists()
+
+
+def test_reconcile_leaves_running_job_alone(job, rq_state):
+    job.move_to("packing", rq_job_id="rq-1")
+    rq_state["running"].add("rq-1")
+
+    maintenance.reconcile_with_queue()
+
+    assert reload(job).status == "packing"
+
+
+def test_reconcile_requeues_lost_waiting_job(job, rq_state, enqueued):
+    TransferJob.objects.filter(pk=job.pk).update(rq_job_id="lost")
+
+    maintenance.reconcile_with_queue()
+
+    assert enqueued == [("jobs.tasks.run_pack", job.pk)]
+    assert reload(job).rq_job_id == "rq-1"
+
+
+def test_reconcile_leaves_pending_waiting_job(job, rq_state, enqueued):
+    TransferJob.objects.filter(pk=job.pk).update(rq_job_id="rq-9")
+    rq_state["pending"].add("rq-9")
+
+    maintenance.reconcile_with_queue()
+
+    assert enqueued == []

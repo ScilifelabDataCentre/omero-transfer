@@ -50,16 +50,22 @@ def run_streaming(
     reader.start()
 
     cancelled = False
-    while True:
-        try:
-            returncode = process.wait(timeout=poll_seconds)
-            break
-        except subprocess.TimeoutExpired:
-            pass
-        if should_stop():
-            cancelled = True
-            returncode = _stop(process, grace_seconds)
-            break
+    try:
+        while True:
+            try:
+                returncode = process.wait(timeout=poll_seconds)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            if should_stop():
+                cancelled = True
+                returncode = _stop(process, grace_seconds)
+                break
+    except BaseException:
+        # e.g. rq's job timeout or a database error in should_stop:
+        # never leave omero running behind a job marked failed.
+        _stop(process, grace_seconds)
+        raise
 
     if cancelled:
         # The process group is gone; don't wait on a pipe a stray child holds.

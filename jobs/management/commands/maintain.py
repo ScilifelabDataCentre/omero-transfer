@@ -21,8 +21,10 @@ class Command(BaseCommand):
 
     def handle(self, *args, once=False, interval=None, **options):
         interval = interval or settings.TRANSFER_KEEPALIVE_SECONDS
+        strikes: dict[int, int] = {}
         while True:
-            kept = maintenance.keepalive_sessions()
+            kept = maintenance.keepalive_sessions(strikes)
+            maintenance.reconcile_with_queue()
             purged = maintenance.purge_expired(timezone.now())
             self.stdout.write(f"kept {kept} sessions alive; purged jobs {purged}")
             if once:

@@ -83,23 +83,41 @@ def provide_target_login(job: TransferJob, actor, user: str, password: str) -> N
 
 
 def cancel_job(job: TransferJob, actor) -> None:
-    if job.status in ("queued", "awaiting_target_login"):
-        try:
-            job.move_to("cancelled", finished_at=timezone.now())
-        except InvalidTransition:
-            job.refresh_from_db()  # the worker started it meanwhile
-        else:
-            logout_sessions(job)
-            delete_workdir(job)
+    for _ in range(2):  # once more if the worker moved the job meanwhile
+        if _cancel_now(job) or _ask_worker_to_cancel(job):
             audit.record("job_cancelled", actor=actor, job=job)
             return
-    if job.status in ("packing", "unpacking"):
-        # The worker stops the running omero and finishes the cancel.
-        TransferJob.objects.filter(pk=job.pk).update(cancel_requested=True)
-        job.cancel_requested = True
-    else:
-        raise WrongState(f"a {job.status} job cannot be cancelled")
-    audit.record("job_cancelled", actor=actor, job=job)
+        job.refresh_from_db()
+    raise WrongState(f"a {job.status} job cannot be cancelled")
+
+
+def _cancel_now(job: TransferJob) -> bool:
+    """Cancel a job no worker is running: waiting, or an unpack not yet started."""
+    waiting = job.status in ("queued", "awaiting_target_login") or (
+        job.status == "unpacking" and job.unpack_started_at is None
+    )
+    if not waiting:
+        return False
+    try:
+        job.move_to(
+            "cancelled",
+            expect={"unpack_started_at__isnull": True},
+            finished_at=timezone.now(),
+        )
+    except InvalidTransition:
+        return False
+    logout_sessions(job)
+    delete_workdir(job)
+    return True
+
+
+def _ask_worker_to_cancel(job: TransferJob) -> bool:
+    """The worker stops the running omero and finishes the cancel."""
+    return bool(
+        TransferJob.objects.filter(
+            pk=job.pk, status__in=("packing", "unpacking")
+        ).update(cancel_requested=True)
+    )
 
 
 def retry_unpack(job: TransferJob, actor) -> None:
@@ -108,7 +126,12 @@ def retry_unpack(job: TransferJob, actor) -> None:
         raise WrongState("the pack did not finish; submit the transfer again")
     if not job.archive_path.exists():
         raise ArchiveMissing("the archive is gone; submit the transfer again")
-    job.move_to("awaiting_target_login", error_message="")
+    job.move_to(
+        "awaiting_target_login",
+        error_message="",
+        unpack_started_at=None,
+        unpack_finished_at=None,
+    )
     job.log(
         "Retrying unpack with the existing archive. Objects created by the "
         "failed attempt are not removed."

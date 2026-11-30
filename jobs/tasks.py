@@ -12,7 +12,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from jobs import audit
-from jobs.models import TransferJob
+from jobs.models import InvalidTransition, TransferJob
 from jobs.services import delete_workdir, logout_sessions
 from omero_transfer.containers import archive_md5, find_new_container
 from omero_transfer.errors import SessionExpired
@@ -39,7 +39,10 @@ def run_pack(job_id: int) -> None:
         _fail(job, f"{error}; submit the transfer again")
         return
 
-    job.move_to("packing", pack_started_at=timezone.now())
+    try:
+        job.move_to("packing", pack_started_at=timezone.now())
+    except InvalidTransition:
+        return  # cancelled meanwhile, or another worker took it
     result = _stream(job, cli, "pack", lambda hooks: cli.pack(
         job.object_spec, job.archive_path, **hooks
     ))  # fmt: skip
@@ -81,7 +84,12 @@ def run_unpack(job_id: int) -> None:
         job.log(f"{error}; log in to the target again")
         return
 
-    TransferJob.objects.filter(pk=job.pk).update(unpack_started_at=timezone.now())
+    started = TransferJob.objects.filter(
+        pk=job.pk, status="unpacking", unpack_started_at__isnull=True
+    ).update(unpack_started_at=timezone.now())
+    if not started:
+        cli.logout()
+        return  # cancelled, sent back to login, or another worker took it
     found = None
 
     def unpack(hooks):

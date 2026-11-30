@@ -93,7 +93,9 @@ TRANSFER_JOB_TIMEOUT_SECONDS = int(
     os.environ.get("TRANSFER_JOB_TIMEOUT_SECONDS", "172800")
 )
 TRANSFER_RETENTION_DAYS = int(os.environ.get("TRANSFER_RETENTION_DAYS", "7"))
-TRANSFER_KEEPALIVE_SECONDS = int(os.environ.get("TRANSFER_KEEPALIVE_SECONDS", "300"))
+# Two failed touches in a row fail a waiting job, so 2 x this must stay
+# under OMERO's 600 s idle timeout.
+TRANSFER_KEEPALIVE_SECONDS = int(os.environ.get("TRANSFER_KEEPALIVE_SECONDS", "120"))
 
 REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
 RQ_QUEUES = {

@@ -58,7 +58,8 @@ services:
 
   redis:
     image: redis:7-alpine
-    # The queue only holds job ids; nothing needs to survive a restart on disk.
+    # The queue only holds job ids. If Redis restarts, `maintain` puts the
+    # waiting jobs back from PostgreSQL, so nothing is written to disk here.
     command: ["redis-server", "--save", "", "--appendonly", "no"]
 
   db:

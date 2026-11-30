@@ -195,3 +195,36 @@ def test_cancel_racing_the_worker_sets_flag(job, user, omero):
     job.refresh_from_db()
     assert job.status == "packing"
     assert job.cancel_requested is True
+
+
+def test_cancel_unstarted_unpack_is_immediate(job, user, omero):
+    at_awaiting_target_login(job)
+    job.move_to("unpacking")
+
+    services.cancel_job(job, user)
+
+    job.refresh_from_db()
+    assert job.status == "cancelled"
+    assert not job.workdir.exists()
+
+
+def test_cancel_flag_is_cleared_when_the_run_ends(job, user, omero):
+    job.move_to("packing")
+    services.cancel_job(job, user)
+    job.refresh_from_db()
+
+    job.move_to("awaiting_target_login")  # the pack finished anyway
+
+    job.refresh_from_db()
+    assert job.cancel_requested is False
+
+
+def test_retry_unpack_clears_previous_attempt(job, user):
+    at_awaiting_target_login(job)
+    job.move_to("unpacking", unpack_started_at="2026-11-30T12:00:00Z")
+    job.move_to("failed", pack_finished_at="2026-11-30T11:00:00Z")
+
+    services.retry_unpack(job, user)
+
+    job.refresh_from_db()
+    assert job.unpack_started_at is None

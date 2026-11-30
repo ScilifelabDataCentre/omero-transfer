@@ -245,3 +245,19 @@ def test_pack_failure_deletes_partial_archive(queued, omero):
     tasks.run_pack(queued.pk)
 
     assert not queued.workdir.exists()
+
+
+def test_unpack_does_not_start_after_keepalive_took_it_back(unpacking, omero):
+    TransferJob.objects.filter(pk=unpacking.pk).update(status="awaiting_target_login")
+
+    tasks.run_unpack(unpacking.pk)
+
+    assert "unpack" not in omero.commands()
+
+
+def test_duplicate_pack_run_is_harmless(queued, omero):
+    queued.move_to("packing")  # another worker took it
+
+    tasks.run_pack(queued.pk)
+
+    assert omero.calls == []

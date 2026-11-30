@@ -2,8 +2,9 @@
 
 OMERO closes a session after 10 idle minutes and users can raise that to
 100 at most, while a job may wait in the queue for hours. Touching the
-waiting sessions every few minutes keeps them open without storing any
-password. Archives nobody comes back for are deleted after the retention
+waiting sessions every 2 minutes keeps them open without storing any
+password. Jobs the queue lost (worker crash, Redis restart) are failed or
+put back. Archives nobody comes back for are deleted after the retention
 period.
 """
 
@@ -12,31 +13,78 @@ from datetime import datetime, timedelta
 from django.conf import settings
 from django.utils import timezone
 
-from jobs import audit
+from jobs import audit, queue
 from jobs.models import InvalidTransition, TransferJob
-from jobs.services import delete_workdir
+from jobs.services import delete_workdir, logout_sessions
 from omero_transfer.hosts import host_only
 
 
-def keepalive_sessions() -> int:
+def keepalive_sessions(strikes: dict[int, int]) -> int:
+    """Touch every waiting session; returns how many are alive.
+
+    ``strikes`` counts consecutive failed touches per job and is kept by the
+    caller between runs: one failure may be a network blip, two in a row
+    (one interval apart) mean the session is gone.
+    """
     kept = 0
-    waiting = TransferJob.objects.select_related("source", "target").filter(
-        status="queued"
-    ) | TransferJob.objects.select_related("source", "target").filter(
-        status="unpacking", unpack_started_at__isnull=True
-    )
-    for job in waiting:
+    for job in _waiting_jobs():
         side, server = (
             ("source", job.source) if job.status == "queued" else ("target", job.target)
         )
         if server.cli(job.session_dir(side)).is_alive():
+            strikes.pop(job.pk, None)
             kept += 1
             continue
+        strikes[job.pk] = strikes.get(job.pk, 0) + 1
+        if strikes[job.pk] < 2:
+            continue
+        strikes.pop(job.pk)
         try:
             _session_lost(job, server)
         except InvalidTransition:
             pass  # the worker picked it up meanwhile
     return kept
+
+
+def reconcile_with_queue() -> None:
+    """Fix jobs the queue lost: after a worker crash or a Redis restart."""
+    running = queue.running_job_ids()
+    for job in _running_jobs():
+        if job.rq_job_id in running:
+            continue
+        message = "the worker stopped unexpectedly; see the log"
+        try:
+            job.move_to("failed", error_message=message, finished_at=timezone.now())
+        except InvalidTransition:
+            continue  # it finished meanwhile
+        job.log(message)
+        audit.record("job_failed", job=job, reason=message)
+        logout_sessions(job)
+        if job.pack_finished_at is None:
+            delete_workdir(job)  # a partial pack; a finished one can be retried
+    for job in _waiting_jobs():
+        if not queue.job_pending(job.rq_job_id):
+            task = (
+                "jobs.tasks.run_pack"
+                if job.status == "queued"
+                else "jobs.tasks.run_unpack"
+            )
+            job.rq_job_id = queue.enqueue(task, job.pk)
+            job.save(update_fields=["rq_job_id"])
+
+
+def _waiting_jobs():
+    jobs = TransferJob.objects.select_related("source", "target")
+    return jobs.filter(status="queued") | jobs.filter(
+        status="unpacking", unpack_started_at__isnull=True
+    )
+
+
+def _running_jobs():
+    jobs = TransferJob.objects.select_related("source", "target")
+    return jobs.filter(status="packing") | jobs.filter(
+        status="unpacking", unpack_started_at__isnull=False
+    )
 
 
 def _session_lost(job: TransferJob, server) -> None:
@@ -51,7 +99,7 @@ def _session_lost(job: TransferJob, server) -> None:
         audit.record("job_failed", job=job, reason=message)
         delete_workdir(job)
     else:
-        job.move_to("awaiting_target_login")
+        job.move_to("awaiting_target_login", expect={"unpack_started_at__isnull": True})
         job.log(f"the session on {host} expired; log in to the target again")
 
 

@@ -147,7 +147,7 @@ class TransferJob(models.Model):
     def session_dir(self, side: Side) -> Path:
         return self.workdir / "sessions" / side
 
-    def move_to(self, status: str, **fields) -> None:
+    def move_to(self, status: str, *, expect: dict | None = None, **fields) -> None:
         """Change the status, only if nobody changed it since this was loaded.
 
         The web process and the worker both move jobs; the conditional update
@@ -155,9 +155,11 @@ class TransferJob(models.Model):
         """
         if status not in self.TRANSITIONS[self.status]:
             raise InvalidTransition(f"job {self.pk}: {self.status} -> {status}")
-        updated = TransferJob.objects.filter(pk=self.pk, status=self.status).update(
-            status=status, **fields
-        )
+        if self.status in ("packing", "unpacking"):
+            fields.setdefault("cancel_requested", False)  # the run is over
+        updated = TransferJob.objects.filter(
+            pk=self.pk, status=self.status, **(expect or {})
+        ).update(status=status, **fields)
         if not updated:
             raise InvalidTransition(f"job {self.pk} is no longer {self.status}")
         self.refresh_from_db(fields=["status", *fields])
