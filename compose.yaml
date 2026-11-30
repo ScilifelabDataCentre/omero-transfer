@@ -1,0 +1,64 @@
+# Local development only. Every password here is a throwaway default.
+#   docker compose up -d --build                 web app + its database
+#   docker compose --profile omero up -d         also a local OMERO server
+services:
+  web:
+    build: .
+    platform: linux/amd64
+    ports:
+      - "8000:8000"
+    environment:
+      DJANGO_SECRET_KEY: dev-only-not-secret
+      DJANGO_DEBUG: "1"
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+      DATABASE_URL: postgres://transfer:transfer@db:5432/transfer
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: transfer
+      POSTGRES_PASSWORD: transfer
+      POSTGRES_DB: transfer
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U transfer -d transfer"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  omero-db:
+    profiles: [omero]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: omero
+      POSTGRES_PASSWORD: omero
+      POSTGRES_DB: omero
+    volumes:
+      - omero-db-data:/var/lib/postgresql/data
+
+  omero-server:
+    profiles: [omero]
+    image: openmicroscopy/omero-server:5.6.16
+    platform: linux/amd64
+    environment:
+      CONFIG_omero_db_host: omero-db
+      CONFIG_omero_db_user: omero
+      CONFIG_omero_db_pass: omero
+      CONFIG_omero_db_name: omero
+      ROOTPASS: omero
+    ports:
+      - "4063:4063"
+      - "4064:4064"
+    volumes:
+      - omero-data:/OMERO
+    depends_on:
+      - omero-db
+
+volumes:
+  db-data:
+  omero-db-data:
+  omero-data:
