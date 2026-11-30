@@ -39,3 +39,22 @@ def job(user, source, target):
         source_group="src-lab", target_group="dst-lab",
         source_user_label="alice", object_spec="Dataset:1",
     )  # fmt: skip
+
+
+@pytest.fixture
+def omero(monkeypatch):
+    from tests.jobs.fake_omero import FakeOmero
+
+    return FakeOmero().install(monkeypatch)
+
+
+@pytest.fixture
+def enqueued(monkeypatch):
+    calls = []
+
+    def enqueue(func, *args):
+        calls.append((func, *args))
+        return f"rq-{len(calls)}"
+
+    monkeypatch.setattr("jobs.queue.enqueue", enqueue)
+    return calls

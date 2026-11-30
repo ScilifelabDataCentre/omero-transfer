@@ -1,0 +1,97 @@
+"""Periodic upkeep, run by `manage.py maintain` (the scheduler service).
+
+OMERO closes a session after 10 idle minutes and users can raise that to
+100 at most, while a job may wait in the queue for hours. Touching the
+waiting sessions every few minutes keeps them open without storing any
+password. Archives nobody comes back for are deleted after the retention
+period.
+"""
+
+from datetime import datetime, timedelta
+
+from django.conf import settings
+from django.utils import timezone
+
+from jobs import audit
+from jobs.models import InvalidTransition, TransferJob
+from jobs.services import delete_workdir
+from omero_transfer.hosts import host_only
+
+
+def keepalive_sessions() -> int:
+    kept = 0
+    waiting = TransferJob.objects.select_related("source", "target").filter(
+        status="queued"
+    ) | TransferJob.objects.select_related("source", "target").filter(
+        status="unpacking", unpack_started_at__isnull=True
+    )
+    for job in waiting:
+        side, server = (
+            ("source", job.source) if job.status == "queued" else ("target", job.target)
+        )
+        if server.cli(job.session_dir(side)).is_alive():
+            kept += 1
+            continue
+        try:
+            _session_lost(job, server)
+        except InvalidTransition:
+            pass  # the worker picked it up meanwhile
+    return kept
+
+
+def _session_lost(job: TransferJob, server) -> None:
+    host = host_only(server.host)
+    if job.status == "queued":
+        message = (
+            f"the session on {host} expired while waiting in the queue; "
+            "submit the transfer again"
+        )
+        job.move_to("failed", error_message=message, finished_at=timezone.now())
+        job.log(message)
+        audit.record("job_failed", job=job, reason=message)
+        delete_workdir(job)
+    else:
+        job.move_to("awaiting_target_login")
+        job.log(f"the session on {host} expired; log in to the target again")
+
+
+# status -> (timestamp the retention period counts from, status afterwards)
+_RETENTION = {
+    "awaiting_target_login": ("pack_finished_at", "failed"),
+    "awaiting_verification": ("unpack_finished_at", None),
+    "failed": ("finished_at", None),
+}
+
+
+def purge_expired(now: datetime) -> list[int]:
+    days = settings.TRANSFER_RETENTION_DAYS
+    cutoff = now - timedelta(days=days)
+    purged = []
+    for status, (anchor, new_status) in _RETENTION.items():
+        expired = TransferJob.objects.filter(
+            status=status,
+            archive_deleted_at__isnull=True,
+            **{f"{anchor}__lt": cutoff},
+        )
+        for job in expired:
+            try:
+                if new_status:
+                    message = (
+                        f"the archive was deleted after {days} days "
+                        "without a target login"
+                    )
+                    job.move_to(
+                        new_status,
+                        error_message=message,
+                        finished_at=now,
+                        archive_deleted_at=now,
+                    )
+                    job.log(message)
+                else:
+                    TransferJob.objects.filter(pk=job.pk).update(archive_deleted_at=now)
+            except InvalidTransition:
+                continue  # the user acted on it meanwhile
+            delete_workdir(job)
+            audit.record("archive_expired", job=job, days=days)
+            purged.append(job.pk)
+    return purged

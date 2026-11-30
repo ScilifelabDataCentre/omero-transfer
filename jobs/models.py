@@ -148,13 +148,19 @@ class TransferJob(models.Model):
         return self.workdir / "sessions" / side
 
     def move_to(self, status: str, **fields) -> None:
+        """Change the status, only if nobody changed it since this was loaded.
+
+        The web process and the worker both move jobs; the conditional update
+        makes a cancel and a worker start never overwrite each other.
+        """
         if status not in self.TRANSITIONS[self.status]:
             raise InvalidTransition(f"job {self.pk}: {self.status} -> {status}")
-        self.status = status
-        for name, value in fields.items():
-            setattr(self, name, value)
-        self.save(update_fields=["status", *fields])
-        self.refresh_from_db(fields=list(fields))
+        updated = TransferJob.objects.filter(pk=self.pk, status=self.status).update(
+            status=status, **fields
+        )
+        if not updated:
+            raise InvalidTransition(f"job {self.pk} is no longer {self.status}")
+        self.refresh_from_db(fields=["status", *fields])
 
     def log(self, text: str) -> None:
         JobLogLine.objects.create(job=self, text=mask(text))

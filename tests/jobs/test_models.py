@@ -108,3 +108,13 @@ def test_new_container_url(job):
     job.new_container_type, job.new_container_id = "Dataset", 7
 
     assert job.new_container_url == "https://dst.example.org/webclient/?show=dataset-7"
+
+
+def test_move_to_refuses_stale_status(job):
+    stale = TransferJob.objects.get(pk=job.pk)
+    job.move_to("packing")
+
+    with pytest.raises(InvalidTransition):
+        stale.move_to("cancelled")
+    job.refresh_from_db()
+    assert job.status == "packing"

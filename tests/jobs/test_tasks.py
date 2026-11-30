@@ -1,0 +1,247 @@
+import pytest
+
+from jobs import tasks
+from jobs.models import AuditEvent, TransferJob
+from omero_transfer.containers import archive_md5
+
+TOKEN = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+
+@pytest.fixture
+def queued(job):
+    job.session_dir("source").mkdir(parents=True)
+    return job
+
+
+@pytest.fixture
+def unpacking(job):
+    job.move_to("packing")
+    job.move_to("awaiting_target_login", pack_finished_at="2026-11-30T12:00:00Z")
+    job.workdir.mkdir(parents=True, exist_ok=True)
+    job.archive_path.write_bytes(b"zip bytes")
+    job.archive_md5 = archive_md5(job.archive_path)
+    job.save()
+    job.session_dir("target").mkdir(parents=True)
+    job.move_to("unpacking")
+    return job
+
+
+def write_archive(job):
+    def on_stream(args):
+        if args[:2] == ["transfer", "pack"]:
+            job.archive_path.write_bytes(b"x" * 2048)
+
+    return on_stream
+
+
+def reload(job):
+    return TransferJob.objects.get(pk=job.pk)
+
+
+def test_pack_success_records_size_and_md5(queued, omero):
+    omero.on_stream = write_archive(queued)
+    omero.stream_lines = ["packing Dataset:1", "done"]
+
+    tasks.run_pack(queued.pk)
+
+    job = reload(queued)
+    assert job.status == "awaiting_target_login"
+    assert job.pack_started_at and job.pack_finished_at
+    assert job.archive_size_bytes == 2048
+    assert job.archive_md5 == archive_md5(job.archive_path)
+    texts = list(job.lines.values_list("text", flat=True))
+    assert texts[:2] == ["packing Dataset:1", "done"]
+    assert "archive size: 2.0 KiB" in texts
+    assert omero.commands() == ["sessions", "pack", "logout"]
+    assert ["transfer", "pack", "Dataset:1", str(job.archive_path)] in [
+        args for _, args in omero.calls
+    ]
+
+
+def test_pack_failure_sets_failed(queued, omero):
+    omero.stream_returncode = 2
+
+    tasks.run_pack(queued.pk)
+
+    job = reload(queued)
+    assert job.status == "failed"
+    assert job.error_message == "pack failed (exit 2); see the log"
+    assert job.finished_at is not None
+    assert AuditEvent.objects.get().action == "job_failed"
+    assert "logout" in omero.commands()
+
+
+def test_pack_without_archive_fails(queued, omero):
+    tasks.run_pack(queued.pk)
+
+    assert reload(queued).status == "failed"
+
+
+def test_pack_log_is_masked(queued, omero):
+    omero.on_stream = write_archive(queued)
+    omero.stream_lines = [f"Using session {TOKEN}"]
+
+    tasks.run_pack(queued.pk)
+
+    assert reload(queued).lines.first().text == "Using session (session token)"
+
+
+def test_cancel_during_pack(queued, omero):
+    def on_stream(args):
+        TransferJob.objects.filter(pk=queued.pk).update(cancel_requested=True)
+
+    omero.on_stream = on_stream
+    omero.stream_lines = ["working"]
+
+    tasks.run_pack(queued.pk)
+
+    job = reload(queued)
+    assert job.status == "cancelled"
+    assert job.finished_at is not None
+    assert not job.workdir.exists()
+    assert "logout" in omero.commands()
+
+
+def test_pack_session_expired(queued, omero):
+    omero.alive = False
+
+    tasks.run_pack(queued.pk)
+
+    job = reload(queued)
+    assert job.status == "failed"
+    assert job.error_message == (
+        "the session on src.example.org has expired; submit the transfer again"
+    )
+    assert "pack" not in omero.commands()
+
+
+def test_pack_skips_cancelled_job(queued, omero):
+    queued.move_to("cancelled")
+
+    tasks.run_pack(queued.pk)
+
+    assert omero.calls == []
+
+
+def test_pack_not_enough_space(queued, omero):
+    queued.estimated_bytes = 10**18
+    queued.save()
+
+    tasks.run_pack(queued.pk)
+
+    job = reload(queued)
+    assert job.status == "failed"
+    assert job.error_message == "not enough free space on the archive volume"
+    assert "pack" not in omero.commands()
+
+
+def test_logout_runs_when_streamer_raises(queued, omero):
+    def on_stream(args):
+        raise RuntimeError("boom")
+
+    omero.on_stream = on_stream
+
+    with pytest.raises(RuntimeError):
+        tasks.run_pack(queued.pk)
+
+    assert "logout" in omero.commands()
+    job = reload(queued)
+    assert job.status == "failed"
+    assert job.error_message == "pack stopped unexpectedly; see the log"
+
+
+def test_unpack_success_sets_container(unpacking, omero, monkeypatch):
+    found = {}
+
+    def find(cli, object_type, md5):
+        found.update(object_type=object_type, md5=md5, logged_in=cli.logged_in)
+        return ("Dataset", 42)
+
+    monkeypatch.setattr(tasks, "find_new_container", find)
+    TransferJob.objects.filter(pk=unpacking.pk).update(merge=True)
+    omero.stream_lines = ["importing"]
+
+    tasks.run_unpack(unpacking.pk)
+
+    job = reload(unpacking)
+    assert job.status == "awaiting_verification"
+    assert job.unpack_started_at and job.unpack_finished_at
+    assert (job.new_container_type, job.new_container_id) == ("Dataset", 42)
+    assert found == {
+        "object_type": "Dataset",
+        "md5": job.archive_md5,
+        "logged_in": True,
+    }
+    assert ["transfer", "unpack", "--merge", str(job.archive_path)] in [
+        args for _, args in omero.calls
+    ]
+    assert omero.commands()[-1] == "logout"
+    assert job.archive_path.exists()
+
+
+def test_unpack_container_not_found_still_succeeds(unpacking, omero, monkeypatch):
+    monkeypatch.setattr(tasks, "find_new_container", lambda *a: None)
+
+    tasks.run_unpack(unpacking.pk)
+
+    job = reload(unpacking)
+    assert job.status == "awaiting_verification"
+    assert "could not find the new container" in job.lines.last().text
+
+
+def test_unpack_failure_keeps_archive(unpacking, omero):
+    omero.stream_returncode = 1
+
+    tasks.run_unpack(unpacking.pk)
+
+    job = reload(unpacking)
+    assert job.status == "failed"
+    assert job.error_message == "unpack failed (exit 1); see the log"
+    assert job.archive_path.exists()
+
+
+def test_unpack_missing_archive_fails(unpacking, omero):
+    unpacking.archive_path.unlink()
+
+    tasks.run_unpack(unpacking.pk)
+
+    job = reload(unpacking)
+    assert job.status == "failed"
+    assert job.error_message == "the archive is gone; submit the transfer again"
+    assert omero.calls == []
+
+
+def test_unpack_session_expired_asks_for_login_again(unpacking, omero):
+    omero.alive = False
+
+    tasks.run_unpack(unpacking.pk)
+
+    job = reload(unpacking)
+    assert job.status == "awaiting_target_login"
+    assert "log in to the target again" in job.lines.last().text
+
+
+def test_cancel_during_unpack_deletes_archive(unpacking, omero):
+    def on_stream(args):
+        TransferJob.objects.filter(pk=unpacking.pk).update(cancel_requested=True)
+
+    omero.on_stream = on_stream
+    omero.stream_lines = ["importing"]
+
+    tasks.run_unpack(unpacking.pk)
+
+    job = reload(unpacking)
+    assert job.status == "cancelled"
+    assert not job.workdir.exists()
+
+
+def test_pack_failure_deletes_partial_archive(queued, omero):
+    def on_stream(args):
+        queued.archive_path.write_bytes(b"partial")
+
+    omero.on_stream = on_stream
+    omero.stream_returncode = 1
+
+    tasks.run_pack(queued.pk)
+
+    assert not queued.workdir.exists()
