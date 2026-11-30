@@ -41,3 +41,12 @@ def test_unreachable_server_is_not_a_credential_failure(cli, omero_users):
         cli.login("localhost:4999", "dst-lab", "alice", omero_users["alice"])
 
     assert not isinstance(excinfo.value, CredentialsRefused)
+
+
+def test_is_alive_false_after_logout(cli, omero_users):
+    cli.login(HOST, "src-lab", "alice", omero_users["alice"])
+    assert cli.is_alive() is True
+
+    cli.logout()
+
+    assert cli.is_alive() is False

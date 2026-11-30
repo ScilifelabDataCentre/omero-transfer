@@ -1,15 +1,18 @@
+import os
 from pathlib import Path
 
 import pytest
 
-from omero_transfer.cli import CommandResult, OmeroCli
+from omero_transfer.cli import CommandResult, OmeroCli, subprocess_runner
 from omero_transfer.errors import (
     CredentialsRefused,
     GroupMismatch,
     GroupSwitchFailed,
     LoginFailed,
     NotGroupMember,
+    SessionExpired,
 )
+from omero_transfer.stream import StreamResult
 
 TOKEN = "3f2b9c1e-8a4d-4e6f-9b2a-1c3d5e7f9a0b"
 
@@ -134,17 +137,26 @@ def test_logout_after_login(tmp_path):
 
 
 def test_pack_and_unpack_args(tmp_path):
-    runner = FakeRunner(ok(), ok(), ok())
-    cli = make_cli(tmp_path, runner)
+    calls = []
+
+    def streamer(args, env, on_line, should_stop):
+        calls.append(list(args))
+        assert env["OMERO_SESSIONDIR"] == str(tmp_path / "job")
+        return StreamResult(0, False)
+
+    cli = OmeroCli(tmp_path / "job", runner=FakeRunner(), streamer=streamer)
     archive = Path("/a/x.zip")
+    hooks = {"on_line": print, "should_stop": lambda: False}
 
-    cli.pack("Dataset:1", archive)
-    cli.unpack(archive, merge=True)
-    cli.unpack(archive, merge=False)
+    assert cli.pack("Dataset:1", archive, **hooks) == StreamResult(0, False)
+    cli.unpack(archive, merge=True, **hooks)
+    cli.unpack(archive, merge=False, **hooks)
 
-    assert runner.calls[0][0] == ["omero", "transfer", "pack", "Dataset:1", "/a/x.zip"]
-    assert runner.calls[1][0] == ["omero", "transfer", "unpack", "--merge", "/a/x.zip"]
-    assert runner.calls[2][0] == ["omero", "transfer", "unpack", "/a/x.zip"]
+    assert calls == [
+        ["omero", "transfer", "pack", "Dataset:1", "/a/x.zip"],
+        ["omero", "transfer", "unpack", "--merge", "/a/x.zip"],
+        ["omero", "transfer", "unpack", "/a/x.zip"],
+    ]
 
 
 def test_select_group_readback_failure(tmp_path):
@@ -181,3 +193,58 @@ def test_output_combines_stdout_and_stderr():
     result = CommandResult(returncode=1, stdout="out", stderr="err")
 
     assert result.output == "out\nerr"
+
+
+def test_runner_timeout_returns_124():
+    result = subprocess_runner(
+        ["sleep", "5"], {"PATH": os.environ["PATH"]}, timeout=0.1
+    )
+
+    assert result.returncode == 124
+    assert "timed out" in result.stderr
+
+
+def test_logout_swallows_runner_error(tmp_path):
+    def broken(args, env):
+        raise OSError("omero vanished")
+
+    cli = make_cli(tmp_path, broken)
+    cli.logged_in = True
+    cli.logout()
+
+    assert cli.logged_in is False
+
+
+def test_resume_raises_session_expired(tmp_path):
+    cli = make_cli(tmp_path, FakeRunner(fail("no session")))
+
+    with pytest.raises(SessionExpired) as caught:
+        cli.resume("ssl://omero.example.org")
+
+    assert caught.value.where == "omero.example.org"
+    assert cli.logged_in is False
+
+
+def test_resume_marks_logged_in_so_logout_runs(tmp_path):
+    runner = FakeRunner(ok("ExperimenterGroup:5"), ok())
+    cli = make_cli(tmp_path, runner)
+
+    cli.resume("h")
+    cli.logout()
+
+    assert [call[0][1:] for call in runner.calls] == [
+        ["sessions", "group"],
+        ["logout"],
+    ]
+
+
+def test_is_alive(tmp_path):
+    assert make_cli(tmp_path, FakeRunner(ok())).is_alive() is True
+    assert make_cli(tmp_path, FakeRunner(fail("x"))).is_alive() is False
+
+
+def test_select_group_treats_non_ascii_digits_as_name(tmp_path):
+    runner = FakeRunner(ok(), ok("ExperimenterGroup:5"), ok("\u0661\u0662"))
+    make_cli(tmp_path, runner).select_group("h", "\u0661\u0662")
+
+    assert runner.calls[2][0][1:] == ["obj", "get", "ExperimenterGroup:5", "name"]

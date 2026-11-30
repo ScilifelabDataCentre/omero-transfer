@@ -28,6 +28,10 @@ class CredentialsRefused(OmeroError):
     """The server refused the username, password or session token."""
 
 
+class SessionExpired(OmeroError):
+    """The job's session is gone (idle timeout, logout or server restart)."""
+
+
 class LoginFailed(OmeroError):
     """Login failed for a reason other than refused credentials."""
 

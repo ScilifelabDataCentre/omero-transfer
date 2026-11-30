@@ -16,11 +16,13 @@ from omero_transfer.errors import (
     GroupMismatch,
     GroupSwitchFailed,
     LoginFailed,
+    SessionExpired,
     group_switch_error,
     is_credential_failure,
 )
 from omero_transfer.hosts import DEFAULT_PORT, host_only, server_args
 from omero_transfer.secrets import user_label
+from omero_transfer.stream import Streamer, StreamResult, run_streaming
 
 
 @dataclass(frozen=True)
@@ -43,16 +45,29 @@ class CommandResult:
 Runner = Callable[[Sequence[str], Mapping[str, str]], CommandResult]
 
 
-def subprocess_runner(args: Sequence[str], env: Mapping[str, str]) -> CommandResult:
+# Short commands only (login, sessions, obj, hql, logout); pack and unpack
+# stream through omero_transfer.stream instead.
+COMMAND_TIMEOUT_SECONDS = 120
+
+
+def subprocess_runner(
+    args: Sequence[str],
+    env: Mapping[str, str],
+    timeout: float = COMMAND_TIMEOUT_SECONDS,
+) -> CommandResult:
     """Run omero with stdin detached, so it can never prompt for a password."""
-    completed = subprocess.run(
-        list(args),
-        env=dict(env),
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            list(args),
+            env=dict(env),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return CommandResult(124, "", f"omero timed out after {timeout:g} s")
     return CommandResult(completed.returncode, completed.stdout, completed.stderr)
 
 
@@ -64,11 +79,13 @@ class OmeroCli:
         omero_bin: str = "omero",
         default_port: int = DEFAULT_PORT,
         runner: Runner = subprocess_runner,
+        streamer: Streamer = run_streaming,
     ) -> None:
         self.session_dir = session_dir
         self.omero_bin = omero_bin
         self.default_port = default_port
         self.runner = runner
+        self.streamer = streamer
         self.logged_in = False
 
     @property
@@ -129,7 +146,7 @@ class OmeroCli:
             )
         group_id = result.stdout.strip().removeprefix("ExperimenterGroup:")
 
-        if group.isdigit():
+        if group.isascii() and group.isdigit():
             actual = group_id
         else:
             result = self.run("obj", "get", f"ExperimenterGroup:{group_id}", "name")
@@ -148,16 +165,57 @@ class OmeroCli:
                 where=where,
             )
 
+    def is_alive(self) -> bool:
+        """Whether the session still works; touching it also resets its idle timer."""
+        return self.run("sessions", "group").returncode == 0
+
+    def resume(self, host: str) -> None:
+        """Take over a session that was created earlier in this session dir."""
+        if not self.is_alive():
+            where = host_only(host)
+            raise SessionExpired(f"the session on {where} has expired", where=where)
+        self.logged_in = True
+
     def logout(self) -> None:
-        """Log out of a session this instance created; ignore failures."""
+        """Log out of a session this instance created or resumed; never raises."""
         if not self.logged_in:
             return
-        self.run("logout")
-        self.logged_in = False
+        try:
+            self.run("logout")
+        except OSError:
+            pass
+        finally:
+            self.logged_in = False
 
-    def pack(self, obj: str, archive: Path) -> CommandResult:
-        return self.run("transfer", "pack", obj, str(archive))
+    def pack(
+        self,
+        obj: str,
+        archive: Path,
+        *,
+        on_line: Callable[[str], None],
+        should_stop: Callable[[], bool],
+    ) -> StreamResult:
+        return self._stream(
+            ["transfer", "pack", obj, str(archive)], on_line, should_stop
+        )
 
-    def unpack(self, archive: Path, merge: bool) -> CommandResult:
+    def unpack(
+        self,
+        archive: Path,
+        merge: bool,
+        *,
+        on_line: Callable[[str], None],
+        should_stop: Callable[[], bool],
+    ) -> StreamResult:
         merge_flag = ["--merge"] if merge else []
-        return self.run("transfer", "unpack", *merge_flag, str(archive))
+        return self._stream(
+            ["transfer", "unpack", *merge_flag, str(archive)], on_line, should_stop
+        )
+
+    def _stream(
+        self,
+        args: list[str],
+        on_line: Callable[[str], None],
+        should_stop: Callable[[], bool],
+    ) -> StreamResult:
+        return self.streamer([self.omero_bin, *args], self.env, on_line, should_stop)
