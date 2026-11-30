@@ -10,3 +10,6 @@ transfers/
 *.tar
 transfer.env
 configs/*.env
+.env
+*.env
+!*.env.example

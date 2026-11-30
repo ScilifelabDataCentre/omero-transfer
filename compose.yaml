@@ -6,7 +6,7 @@ services:
     build: .
     platform: linux/amd64
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       DJANGO_SECRET_KEY: dev-only-not-secret
       DJANGO_DEBUG: "1"
@@ -51,8 +51,8 @@ services:
       CONFIG_omero_db_name: omero
       ROOTPASS: omero
     ports:
-      - "4063:4063"
-      - "4064:4064"
+      - "127.0.0.1:4063:4063"
+      - "127.0.0.1:4064:4064"
     volumes:
       - omero-data:/OMERO
     depends_on:
