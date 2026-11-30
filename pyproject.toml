@@ -28,6 +28,7 @@ web = [
     "dj-database-url>=2.3",
     "psycopg[binary]>=3.2",
     "gunicorn>=23",
+    "django-rq>=3.0",
 ]
 
 [tool.uv]

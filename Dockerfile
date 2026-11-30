@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # linux/amd64 only: zeroc-ice 3.6.5 has a Linux wheel for x86_64 and nothing else.
 # hadolint ignore=DL3029
-FROM --platform=linux/amd64 python:3.12-slim-bookworm
+FROM --platform=linux/amd64 python:3.12-slim-bookworm AS app
 
 # unpack runs `omero import`, which is the Java importer.
 # The bookworm tag already pins the distro; apt versions vanish after updates.
@@ -26,9 +26,10 @@ COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --frozen --no-dev --group web
 
 # omero refuses to run as root, so everything from here on runs as app (1000).
+# /archives exists here so a fresh named volume mounted on it is owned by app.
 RUN useradd --create-home --uid 1000 app \
-    && mkdir -p /opt/omero-user \
-    && chown app /opt/omero-user
+    && mkdir -p /opt/omero-user /archives \
+    && chown app /opt/omero-user /archives
 # Numeric, so Kubernetes runAsNonRoot can verify it.
 USER 1000
 
@@ -39,3 +40,9 @@ COPY . .
 
 EXPOSE 8000
 CMD ["gunicorn", "webapp.wsgi", "--bind", "0.0.0.0:8000"]
+
+# Tests inside Compose (integration tests need Java and the OMERO network).
+FROM app AS test
+USER 0
+RUN uv sync --frozen --group web --group dev
+USER 1000

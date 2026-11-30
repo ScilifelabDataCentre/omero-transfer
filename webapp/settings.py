@@ -33,6 +33,8 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "django_rq",
+    "jobs",
 ]
 
 MIDDLEWARE = [
@@ -84,3 +86,19 @@ USE_TZ = True
 STATIC_URL = "static/"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Transfers
+TRANSFER_ARCHIVE_ROOT = Path(os.environ.get("TRANSFER_ARCHIVE_ROOT", "/archives"))
+TRANSFER_JOB_TIMEOUT_SECONDS = int(
+    os.environ.get("TRANSFER_JOB_TIMEOUT_SECONDS", "172800")
+)
+TRANSFER_RETENTION_DAYS = int(os.environ.get("TRANSFER_RETENTION_DAYS", "7"))
+TRANSFER_KEEPALIVE_SECONDS = int(os.environ.get("TRANSFER_KEEPALIVE_SECONDS", "300"))
+
+REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+RQ_QUEUES = {
+    "transfers": {
+        "URL": REDIS_URL,
+        "DEFAULT_TIMEOUT": TRANSFER_JOB_TIMEOUT_SECONDS,
+    },
+}

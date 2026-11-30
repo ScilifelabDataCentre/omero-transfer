@@ -34,3 +34,36 @@ def test_dockerignore_keeps_env_files_out_of_the_image():
 
     assert ".env" in ignored
     assert "*.env" in ignored
+
+
+def _compose():
+    import yaml
+
+    return yaml.safe_load((ROOT / "compose.yaml").read_text())
+
+
+def test_compose_has_web_worker_scheduler_broker_and_database():
+    services = _compose()["services"]
+
+    assert {"web", "worker", "scheduler", "redis", "db"} <= services.keys()
+
+
+def test_compose_shares_one_archive_volume():
+    services = _compose()["services"]
+
+    for name in ("web", "worker", "scheduler"):
+        assert "archives:/archives" in services[name]["volumes"], name
+
+
+def test_compose_redis_is_internal_and_keeps_nothing_on_disk():
+    redis = _compose()["services"]["redis"]
+
+    assert "ports" not in redis
+    assert "--save" in redis["command"] and "--appendonly" in redis["command"]
+
+
+def test_worker_count_is_the_concurrency_limit():
+    worker = _compose()["services"]["worker"]
+
+    assert worker["deploy"]["replicas"] == "${TRANSFER_WORKERS:-1}"
+    assert worker["command"] == ["python", "manage.py", "rqworker", "transfers"]

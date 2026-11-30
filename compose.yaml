@@ -1,20 +1,51 @@
 # Local development only. Every password here is a throwaway default.
-#   docker compose up -d --build                 web app + its database
+#   docker compose up -d --build                 web app, worker, scheduler, redis, db
 #   docker compose --profile omero up -d         also a local OMERO server
+x-app: &app
+  build:
+    context: .
+    target: app
+  image: omero-transfer:local
+  platform: linux/amd64
+  environment: &app-env
+    DJANGO_SECRET_KEY: dev-only-not-secret
+    DJANGO_DEBUG: "1"
+    DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+    DATABASE_URL: postgres://transfer:transfer@db:5432/transfer
+    REDIS_URL: redis://redis:6379/0
+    TRANSFER_ARCHIVE_ROOT: /archives
+  volumes:
+    # Archives and each job's OMERO session dir; web logs in, the worker
+    # packs and unpacks, the scheduler keeps sessions alive and cleans up.
+    - archives:/archives
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_started
+
 services:
   web:
-    build: .
-    platform: linux/amd64
+    <<: *app
     ports:
       - "127.0.0.1:8000:8000"
-    environment:
-      DJANGO_SECRET_KEY: dev-only-not-secret
-      DJANGO_DEBUG: "1"
-      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
-      DATABASE_URL: postgres://transfer:transfer@db:5432/transfer
-    depends_on:
-      db:
-        condition: service_healthy
+
+  worker:
+    <<: *app
+    command: ["python", "manage.py", "rqworker", "transfers"]
+    deploy:
+      # One transfer per worker process: this is the concurrency limit.
+      # The archive volume must hold this many archives at once.
+      replicas: ${TRANSFER_WORKERS:-1}
+
+  scheduler:
+    <<: *app
+    command: ["python", "manage.py", "maintain"]
+
+  redis:
+    image: redis:7-alpine
+    # The queue only holds job ids; nothing needs to survive a restart on disk.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
 
   db:
     image: postgres:17-alpine
@@ -59,6 +90,7 @@ services:
       - omero-db
 
 volumes:
+  archives:
   db-data:
   omero-db-data:
   omero-data:
