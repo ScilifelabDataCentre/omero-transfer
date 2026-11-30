@@ -4,6 +4,7 @@ from jobs import services
 from jobs.models import AuditEvent, TransferJob
 from jobs.preflight import Credentials
 from jobs.services import ArchiveMissing, JobSpec
+from omero_transfer.errors import NotGroupMember
 
 PASSWORD = "s3cret-pw"
 
@@ -208,3 +209,15 @@ def test_retry_unpack_clears_previous_attempt(job, user):
 
     job.refresh_from_db()
     assert job.unpack_started_at is None
+
+
+def test_failed_target_login_leaves_no_session(job, user, omero, enqueued):
+    at_awaiting_target_login(job)
+    omero.bad_groups["dst-lab"] = "omero.SecurityViolation: not a member"
+
+    with pytest.raises(NotGroupMember):
+        services.provide_target_login(job, user, Credentials("bob", PASSWORD))
+
+    assert "logout" in omero.commands()
+    assert not job.session_dir("target").exists()
+    assert job.archive_path.exists()

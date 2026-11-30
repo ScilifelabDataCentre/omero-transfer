@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Transfer #{{ job.pk }} · OMERO transfer{% endblock %}
+{% block content %}
+<h1>Transfer #{{ job.pk }}: {{ job.object_spec }}</h1>
+<p>{{ job.source }} ({{ job.source_group }}, {{ job.source_user_label }})
+  → {{ job.target }} ({{ job.target_group }}){% if job.merge %}, merged into existing containers{% endif %}</p>
+<p>Status: <span class="status" id="status">{{ job.get_status_display }}</span></p>
+{% if job.error_message %}<p class="errorlist">{{ job.error_message }}</p>{% endif %}
+
+{% if job.status == "awaiting_target_login" %}
+  <h2>Waiting for you to log in to the target</h2>
+  <p>The archive is ready{% if archive_size %} ({{ archive_size }}){% endif %}.
+    Log in to {{ job.target }} to unpack it into group {{ job.target_group }}.</p>
+  <form method="post" action="{% url 'job_target_login' job.pk %}">{% csrf_token %}
+    <fieldset>
+      {{ target_form.non_field_errors }}
+      {% for field in target_form %}{% include "field.html" %}{% endfor %}
+    </fieldset>
+    <button type="submit">Log in and unpack</button>
+  </form>
+{% endif %}
+
+{% if job.status == "awaiting_verification" %}
+  <h2>Check the result</h2>
+  {% if job.new_container_url %}
+    <p><a href="{{ job.new_container_url }}" target="_blank" rel="noopener">Open the new
+      {{ job.new_container_type|lower }} in OMERO.web</a></p>
+  {% else %}
+    <p>Could not find the new container automatically; look for it in
+      <a href="{{ job.target.web_url }}" target="_blank" rel="noopener">OMERO.web</a>.</p>
+  {% endif %}
+  <p>{{ heading }}</p>
+  <ol>{% for item in checklist %}<li>{{ item }}</li>{% endfor %}</ol>
+  <p>{{ not_copied }}</p>
+  {% if job.archive_deleted_at %}
+    <p>The archive was already deleted by the retention policy.</p>
+  {% endif %}
+  <form method="post" action="{% url 'job_confirm' job.pk %}">{% csrf_token %}
+    <button type="submit">I checked it — delete the archive</button>
+  </form>
+{% endif %}
+
+{% if job.status == "completed" %}
+  <p>Completed.{% if job.new_container_url %} <a href="{{ job.new_container_url }}"
+    target="_blank" rel="noopener">Open in OMERO.web</a>{% endif %}</p>
+{% endif %}
+
+<p>
+{% if can_retry %}
+  <form class="inline" method="post" action="{% url 'job_retry' job.pk %}">{% csrf_token %}
+    <button type="submit">Retry unpack with the existing archive</button></form>
+{% endif %}
+{% if can_cancel %}
+  <form class="inline" method="post" action="{% url 'job_cancel' job.pk %}">{% csrf_token %}
+    <button type="submit">Cancel transfer</button></form>
+{% endif %}
+</p>
+
+<h2>Timeline</h2>
+<table>
+  <tr><th>Created</th><td>{{ job.created_at|date:"Y-m-d H:i:s" }}</td></tr>
+  <tr><th>Pack started</th><td>{{ job.pack_started_at|date:"Y-m-d H:i:s"|default:"–" }}</td></tr>
+  <tr><th>Pack finished</th><td>{{ job.pack_finished_at|date:"Y-m-d H:i:s"|default:"–" }}{% if archive_size %} ({{ archive_size }}){% endif %}</td></tr>
+  <tr><th>Unpack started</th><td>{{ job.unpack_started_at|date:"Y-m-d H:i:s"|default:"–" }}</td></tr>
+  <tr><th>Unpack finished</th><td>{{ job.unpack_finished_at|date:"Y-m-d H:i:s"|default:"–" }}</td></tr>
+  <tr><th>Finished</th><td>{{ job.finished_at|date:"Y-m-d H:i:s"|default:"–" }}</td></tr>
+  <tr><th>Archive deleted</th><td>{{ job.archive_deleted_at|date:"Y-m-d H:i:s"|default:"–" }}</td></tr>
+</table>
+
+<h2>Log</h2>
+<pre class="log" id="log"></pre>
+<script>
+  // Fetch new log lines every 2 s while the job runs; reload when it stops.
+  (function () {
+    const log = document.getElementById("log");
+    const url = "{% url 'job_log' job.pk %}";
+    let after = 0;
+    async function poll() {
+      const data = await (await fetch(url + "?after=" + after)).json();
+      for (const line of data.lines) {
+        log.textContent += line.at.slice(0, 19).replace("T", " ") + "  " + line.text + "\n";
+        after = line.id;
+      }
+      if (data.lines.length) log.scrollTop = log.scrollHeight;
+      if (data.lines.length === {{ 500 }}) return poll();
+      if (!data.done) setTimeout(poll, 2000);
+      else if ({{ running|yesno:"true,false" }}) location.reload();
+    }
+    poll();
+  })();
+</script>
+{% endblock %}

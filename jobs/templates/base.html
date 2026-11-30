@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}OMERO transfer{% endblock %}</title>
+  <style>
+    :root { --fg: #1d1d1f; --muted: #6b6b70; --line: #d8d8dc; --bg: #fff;
+            --accent: #0b5cad; --bad: #b3261e; --warn: #8a5a00; --ok: #1e7b34; }
+    body { margin: 0 auto; max-width: 52rem; padding: 0 1rem 3rem; color: var(--fg);
+           background: var(--bg); font: 16px/1.5 system-ui, sans-serif; }
+    header { display: flex; justify-content: space-between; align-items: center;
+             border-bottom: 1px solid var(--line); margin-bottom: 1.5rem; }
+    header a { color: inherit; text-decoration: none; font-weight: 600; }
+    a { color: var(--accent); }
+    fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0 0 1rem; }
+    .field { margin: .6rem 0; }
+    .field label { display: block; font-weight: 600; }
+    .field ul:not(.errorlist) { list-style: none; padding: 0; margin: 0; }
+    .field ul:not(.errorlist) label { display: inline; font-weight: normal; }
+    input[type=text], input[type=password], select { width: 100%; max-width: 28rem;
+           padding: .35rem; box-sizing: border-box; }
+    .helptext { color: var(--muted); font-size: .9em; }
+    .errorlist { color: var(--bad); margin: .2rem 0; padding-left: 1.2rem; }
+    /* Show only the inputs for the chosen way of logging in (R36). */
+    fieldset:has(input[value=token]:checked) .when-password,
+    fieldset:has(input[value=password]:checked) .when-token { display: none; }
+    button { padding: .4rem .9rem; cursor: pointer; }
+    .messages { list-style: none; padding: 0; }
+    .messages .warning { color: var(--warn); } .messages .error { color: var(--bad); }
+    .messages .success { color: var(--ok); }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid var(--line); }
+    pre.log { background: #f5f5f7; padding: .75rem; max-height: 28rem; overflow: auto;
+              white-space: pre-wrap; font-size: .85em; }
+    .status { font-weight: 600; }
+    form.inline { display: inline; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="{% url 'job_list' %}">OMERO transfer</a>
+    {% if user.is_authenticated %}
+      <form class="inline" method="post" action="{% url 'logout' %}">{% csrf_token %}
+        {{ user.get_username }} <button type="submit">Log out</button>
+      </form>
+    {% endif %}
+  </header>
+  {% if messages %}
+    <ul class="messages">
+      {% for message in messages %}<li class="{{ message.tags }}">{{ message }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+  {% block content %}{% endblock %}
+</body>
+</html>

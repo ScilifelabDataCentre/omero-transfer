@@ -1,0 +1,6 @@
+<div class="field{% if field.name|slice:'-5:' == '_user' or field.name|slice:'-9:' == '_password' %} when-password{% elif field.name|slice:'-6:' == '_token' %} when-token{% endif %}" id="field-{{ field.name }}">
+  {{ field.label_tag }}
+  {{ field }}
+  {% if field.help_text %}<div class="helptext">{{ field.help_text }}</div>{% endif %}
+  {{ field.errors }}
+</div>

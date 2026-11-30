@@ -67,3 +67,11 @@ def test_worker_count_is_the_concurrency_limit():
 
     assert worker["deploy"]["replicas"] == "${TRANSFER_WORKERS:-1}"
     assert worker["command"] == ["python", "manage.py", "rqworker", "transfers"]
+
+
+def test_dockerfile_gunicorn_timeout():
+    # A preflight logs in twice and asks OMERO for sizes; 30 s is too short.
+    dockerfile = (ROOT / "Dockerfile").read_text()
+
+    assert '"--timeout", "300"' in dockerfile
+    assert '"--threads", "4"' in dockerfile

@@ -80,9 +80,14 @@ def provide_target_login(job: TransferJob, actor, creds) -> None:
         raise ArchiveMissing("the archive is gone; submit the transfer again")
     target_dir = job.session_dir("target")
     target_dir.mkdir(parents=True, exist_ok=True)
-    job.target.cli(target_dir).login(
-        job.target.host, job.target_group, creds.user, creds.password
-    )
+    cli = job.target.cli(target_dir)
+    try:
+        cli.login(job.target.host, job.target_group, creds.user, creds.password)
+    except OmeroError:
+        # A half-done login (e.g. wrong group) must not be reused next time.
+        cli.logout()
+        shutil.rmtree(target_dir, ignore_errors=True)
+        raise
     job.move_to("unpacking", target_user_label=user_label(creds.user))
     audit.record("target_login", actor=actor, job=job)
     job.rq_job_id = queue.enqueue("jobs.tasks.run_unpack", job.pk)

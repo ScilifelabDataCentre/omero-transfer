@@ -39,7 +39,9 @@ RUN omero import --fetch-jars 5.6.14
 COPY . .
 
 EXPOSE 8000
-CMD ["gunicorn", "webapp.wsgi", "--bind", "0.0.0.0:8000"]
+# A preflight logs in to two servers and asks OMERO for sizes: allow 300 s,
+# and serve other users meanwhile.
+CMD ["gunicorn", "webapp.wsgi", "--bind", "0.0.0.0:8000", "--timeout", "300", "--threads", "4"]
 
 # Tests inside Compose (integration tests need Java and the OMERO network).
 FROM app AS test

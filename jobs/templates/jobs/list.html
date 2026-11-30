@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Your transfers</h1>
+<p><a href="{% url 'new_transfer' %}">New transfer</a></p>
+{% if jobs %}
+<table>
+  <tr><th>#</th><th>Objects</th><th>From → to</th><th>Status</th><th>Started</th></tr>
+  {% for job in jobs %}
+  <tr>
+    <td><a href="{% url 'job_detail' job.pk %}">{{ job.pk }}</a></td>
+    <td>{{ job.object_spec }}</td>
+    <td>{{ job.source }} → {{ job.target }}</td>
+    <td class="status">{{ job.get_status_display }}</td>
+    <td>{{ job.created_at|date:"Y-m-d H:i" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<p>No transfers yet.</p>
+{% endif %}
+{% endblock %}
