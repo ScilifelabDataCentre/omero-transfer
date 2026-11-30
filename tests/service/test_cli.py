@@ -26,12 +26,12 @@ class FakeRunner:
         return self.results.pop(0)
 
 
-def ok(output=""):
-    return CommandResult(returncode=0, output=output)
+def ok(stdout="", stderr=""):
+    return CommandResult(returncode=0, stdout=stdout, stderr=stderr)
 
 
-def fail(output):
-    return CommandResult(returncode=1, output=output)
+def fail(stderr):
+    return CommandResult(returncode=1, stdout="", stderr=stderr)
 
 
 def make_cli(tmp_path, runner, name="job"):
@@ -163,3 +163,21 @@ def test_select_group_name_lookup_failure(tmp_path):
         make_cli(tmp_path, runner).select_group("h", "lab")
 
     assert str(excinfo.value) == "could not read the name of group 5 on h"
+
+
+def test_select_group_reads_back_from_stdout_only(tmp_path):
+    banner = "Using session for alice@h:4064. Idle timeout: 10 min. Current group: lab"
+    runner = FakeRunner(
+        ok(stderr=banner),
+        ok(stdout="ExperimenterGroup:5\n", stderr=banner),
+        ok(stdout="lab\n", stderr=banner),
+    )
+    make_cli(tmp_path, runner).select_group("h", "lab")
+
+    assert runner.calls[2][0][1:] == ["obj", "get", "ExperimenterGroup:5", "name"]
+
+
+def test_output_combines_stdout_and_stderr():
+    result = CommandResult(returncode=1, stdout="out", stderr="err")
+
+    assert result.output == "out\nerr"

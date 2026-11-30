@@ -26,7 +26,18 @@ from omero_transfer.secrets import user_label
 @dataclass(frozen=True)
 class CommandResult:
     returncode: int
-    output: str  # stdout and stderr together, like the scripts' 2>&1
+    stdout: str
+    stderr: str = ""
+
+    @property
+    def output(self) -> str:
+        """stdout and stderr together, like the scripts' ``2>&1``.
+
+        Only for classifying failures and for logs. Values read back from
+        omero use ``stdout`` alone, as the scripts' ``$(omero ...)`` does:
+        omero prints its "Using session ..." banner on stderr.
+        """
+        return "\n".join(part for part in (self.stdout, self.stderr) if part)
 
 
 Runner = Callable[[Sequence[str], Mapping[str, str]], CommandResult]
@@ -38,12 +49,11 @@ def subprocess_runner(args: Sequence[str], env: Mapping[str, str]) -> CommandRes
         list(args),
         env=dict(env),
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        capture_output=True,
         text=True,
         check=False,
     )
-    return CommandResult(completed.returncode, completed.stdout)
+    return CommandResult(completed.returncode, completed.stdout, completed.stderr)
 
 
 class OmeroCli:
@@ -117,7 +127,7 @@ class OmeroCli:
                 where=where,
                 output=result.output,
             )
-        group_id = result.output.strip().removeprefix("ExperimenterGroup:")
+        group_id = result.stdout.strip().removeprefix("ExperimenterGroup:")
 
         if group.isdigit():
             actual = group_id
@@ -129,7 +139,7 @@ class OmeroCli:
                     where=where,
                     output=result.output,
                 )
-            actual = result.output.strip()
+            actual = result.stdout.strip()
 
         if actual != group:
             raise GroupMismatch(
