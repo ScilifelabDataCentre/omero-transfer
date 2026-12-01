@@ -171,3 +171,14 @@ def test_new_transfer_hides_secrets_from_error_reports(logged_in, form_data):
 )
 def test_only_login_and_logout_pages_exist(client, db, url):
     assert client.get(url).status_code == 404
+
+
+def test_confusing_fields_have_tips(logged_in, source, target):
+    content = logged_in.get("/jobs/new").content.decode()
+
+    # group and token on both sides, plus object and merge
+    assert content.count('class="tip"') == 6
+    assert "you must be a member" in content
+    assert "The object you want to transfer" in content
+    assert "obtain a session token here" in content
+    assert "existing Project or Dataset with the same name" in content

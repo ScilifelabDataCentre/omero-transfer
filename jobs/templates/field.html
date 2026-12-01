@@ -1,5 +1,5 @@
 <div class="field{% if field.name|slice:'-5:' == '_user' or field.name|slice:'-9:' == '_password' %} when-password{% elif field.name|slice:'-6:' == '_token' %} when-token{% endif %}" id="field-{{ field.name }}">
-  {{ field.label_tag }}
+  {{ field.label_tag }}{% if field.field.tip %}<span class="tip" tabindex="0" role="note" aria-label="{{ field.field.tip }}" data-tip="{{ field.field.tip }}">?</span>{% endif %}
   {{ field }}
   {% if field.help_text %}<div class="helptext">{{ field.help_text }}</div>{% endif %}
   {{ field.errors }}

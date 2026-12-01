@@ -8,6 +8,24 @@ from omero_transfer.objects import InvalidObject, expand_ids, validate_object
 AUTH_CHOICES = [("password", "Username and password"), ("token", "SSO session token")]
 SIDES = ("source", "target")
 
+# Shown behind a "?" next to the fields new users get stuck on.
+TIPS = {
+    "group": "The OMERO group that owns the data, or receives it. Name or number. "
+    "On the target it must already exist, and you must be a member.",
+    "token": "For single sign-on users, who have no OMERO password. Log in to "
+    'OMERO.web, follow "obtain a session token here", paste the code. '
+    "Tokens expire; get a new one if refused.",
+    "object_spec": "The object you want to transfer, for example Dataset:1. To find "
+    "its ID, go to OMERO.web, click the item and look at the right panel.",
+    "merge": "Ticked: images go into the existing Project or Dataset with the same "
+    "name. Not ticked: a new one is created, even if the name exists.",
+}
+
+
+def _tip(field: forms.Field, name: str) -> forms.Field:
+    field.tip = TIPS[name]
+    return field
+
 
 def _credential_fields(prefix: str) -> dict[str, forms.Field]:
     return {
@@ -21,8 +39,11 @@ def _credential_fields(prefix: str) -> dict[str, forms.Field]:
         f"{prefix}password": forms.CharField(
             label="Password", required=False, widget=forms.PasswordInput
         ),
-        f"{prefix}token": forms.CharField(
-            label="Session token", required=False, widget=forms.PasswordInput
+        f"{prefix}token": _tip(
+            forms.CharField(
+                label="Session token", required=False, widget=forms.PasswordInput
+            ),
+            "token",
         ),
     }
 
@@ -48,11 +69,17 @@ def _credentials(data: dict, prefix: str) -> Credentials:
 
 
 class NewTransferForm(forms.Form):
-    object_spec = forms.CharField(
-        label="What to transfer",
-        help_text="For example Image:19, Dataset:1,4,7 or Image:19-25",
+    object_spec = _tip(
+        forms.CharField(
+            label="What to transfer",
+            help_text="For example Image:19, Dataset:1,4,7 or Image:19-25",
+        ),
+        "object_spec",
     )
-    merge = forms.BooleanField(label="Merge into existing container", required=False)
+    merge = _tip(
+        forms.BooleanField(label="Merge into existing container", required=False),
+        "merge",
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -61,8 +88,8 @@ class NewTransferForm(forms.Form):
                 label="Server", queryset=OmeroServer.objects.filter(enabled=True)
             )
             self.fields.update(_credential_fields(f"{side}_"))
-            self.fields[f"{side}_group"] = forms.CharField(
-                label="Group", help_text="Name or numeric ID"
+            self.fields[f"{side}_group"] = _tip(
+                forms.CharField(label="Group", help_text="Name or numeric ID"), "group"
             )
 
     @property

@@ -199,3 +199,21 @@ def test_target_login_hides_secrets_from_error_reports(logged_in, job):
     request = logged_in.post(f"/jobs/{job.pk}/target-login", {}).wsgi_request
 
     assert set(request.sensitive_post_parameters) == {"target_password", "target_token"}
+
+
+def test_home_explains_the_tool(logged_in):
+    content = logged_in.get("/").content.decode()
+
+    assert "Copy images, datasets or projects from one OMERO server to another." in (
+        content
+    )
+    assert "log in to the target server again" in content
+    assert "<details>" in content and "Before you start" in content
+
+
+def test_target_login_explains_the_token(logged_in, job):
+    with_archive(job, "awaiting_target_login")
+
+    content = logged_in.get(f"/jobs/{job.pk}").content.decode()
+
+    assert 'class="tip"' in content and "obtain a session token here" in content

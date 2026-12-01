@@ -1,6 +1,20 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Your transfers</h1>
+<p>Copy images, datasets or projects from one OMERO server to another.</p>
+<ol class="steps">
+  <li>Fill in the form.</li>
+  <li>Wait. When we ask, log in to the target server again.</li>
+  <li>Check your data in OMERO.web, then click Confirm.</li>
+</ol>
+<details>
+  <summary>Before you start</summary>
+  <ul>
+    <li>You need an account on both servers.</li>
+    <li>The group must already exist on the target server.</li>
+    <li>Find the ID in OMERO.web: click the item, look at the right panel.</li>
+  </ul>
+</details>
 <p><a href="{% url 'new_transfer' %}">New transfer</a></p>
 {% if jobs %}
 <table>
