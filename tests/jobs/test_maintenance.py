@@ -4,7 +4,7 @@ import pytest
 from django.core.management import call_command
 from django.utils import timezone
 
-from jobs import maintenance
+from jobs import maintenance, services
 from jobs.models import AuditEvent, TransferJob
 
 
@@ -81,7 +81,7 @@ def test_keepalive_leaves_started_unpack_alone(job, omero):
 @pytest.mark.parametrize(
     ("status", "anchor", "new_status"),
     [
-        ("awaiting_target_login", "pack_finished_at", "failed"),
+        ("awaiting_target_login", "awaiting_login_since", "failed"),
         ("awaiting_verification", "unpack_finished_at", "awaiting_verification"),
         ("failed", "finished_at", "failed"),
     ],
@@ -121,7 +121,7 @@ def test_purge_is_done_once(job):
 def test_expired_waiting_job_says_why(job):
     now = timezone.now()
     job = with_archive(
-        job, "awaiting_target_login", pack_finished_at=now - timedelta(days=8)
+        job, "awaiting_target_login", awaiting_login_since=now - timedelta(days=8)
     )
 
     maintenance.purge_expired(now)
@@ -210,3 +210,18 @@ def test_reconcile_leaves_pending_waiting_job(job, rq_state, enqueued):
     maintenance.reconcile_with_queue()
 
     assert enqueued == []
+
+
+def test_retry_restarts_retention_clock(job, user):
+    # G1: a retry days after the pack must not lose the archive at once.
+    now = timezone.now()
+    job = with_archive(
+        job, "failed",
+        pack_finished_at=now - timedelta(days=9),
+        finished_at=now - timedelta(days=4),
+    )  # fmt: skip
+
+    services.retry_unpack(job, user)
+
+    assert maintenance.purge_expired(timezone.now()) == []
+    assert job.archive_path.exists()

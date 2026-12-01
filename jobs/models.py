@@ -10,12 +10,13 @@ from typing import Literal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 from omero_transfer.cli import OmeroCli
 from omero_transfer.containers import web_link
 from omero_transfer.hosts import host_only, host_port
 from omero_transfer.objects import InvalidObject, validate_object
-from omero_transfer.secrets import mask
+from omero_transfer.secrets import TOKEN_LABEL, mask
 
 _SCHEMES = ("ssl", "tcp", "ws", "wss")
 
@@ -129,6 +130,8 @@ class TransferJob(models.Model):
     unpack_finished_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
     archive_deleted_at = models.DateTimeField(null=True, blank=True)
+    # Set on every entry to awaiting_target_login; retention counts from it.
+    awaiting_login_since = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -157,12 +160,22 @@ class TransferJob(models.Model):
             raise InvalidTransition(f"job {self.pk}: {self.status} -> {status}")
         if self.status in ("packing", "unpacking"):
             fields.setdefault("cancel_requested", False)  # the run is over
+        if status == "awaiting_target_login":
+            fields.setdefault("awaiting_login_since", timezone.now())
         updated = TransferJob.objects.filter(
             pk=self.pk, status=self.status, **(expect or {})
         ).update(status=status, **fields)
         if not updated:
             raise InvalidTransition(f"job {self.pk} is no longer {self.status}")
         self.refresh_from_db(fields=["status", *fields])
+
+    def keeps_session_open(self, side: str) -> bool:
+        """True for an SSO token login, which is never logged out.
+
+        Logging it out ends every session joined with the same token: the
+        user's other jobs and their OMERO.web session.
+        """
+        return getattr(self, f"{side}_user_label") == TOKEN_LABEL
 
     def log(self, text: str) -> None:
         JobLogLine.objects.create(job=self, text=mask(text))

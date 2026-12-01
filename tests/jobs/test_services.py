@@ -221,3 +221,15 @@ def test_failed_target_login_leaves_no_session(job, user, omero, enqueued):
     assert "logout" in omero.commands()
     assert not job.session_dir("target").exists()
     assert job.archive_path.exists()
+
+
+def test_logout_sessions_skips_token_side(job, omero):
+    job.session_dir("source").mkdir(parents=True)
+    job.session_dir("target").mkdir(parents=True)
+    TransferJob.objects.filter(pk=job.pk).update(target_user_label="(session token)")
+    job.refresh_from_db()
+
+    services.logout_sessions(job)
+
+    logouts = [d for d, args in omero.calls if args == ["logout"]]
+    assert logouts == [str(job.session_dir("source"))]

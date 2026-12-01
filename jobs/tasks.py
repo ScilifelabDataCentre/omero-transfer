@@ -88,7 +88,8 @@ def run_unpack(job_id: int) -> None:
         pk=job.pk, status="unpacking", unpack_started_at__isnull=True
     ).update(unpack_started_at=timezone.now())
     if not started:
-        cli.logout()
+        if not job.keeps_session_open("target"):
+            cli.logout()
         return  # cancelled, sent back to login, or another worker took it
     found = None
 
@@ -145,7 +146,8 @@ def _stream(job, cli, stage, run):
         _fail(job, f"{stage} stopped unexpectedly; see the log")
         raise
     finally:
-        cli.logout()
+        if not job.keeps_session_open("source" if stage == "pack" else "target"):
+            cli.logout()
         log.flush()
 
     if result.cancelled:

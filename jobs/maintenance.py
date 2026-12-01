@@ -105,7 +105,7 @@ def _session_lost(job: TransferJob, server) -> None:
 
 # status -> (timestamp the retention period counts from, status afterwards)
 _RETENTION = {
-    "awaiting_target_login": ("pack_finished_at", "failed"),
+    "awaiting_target_login": ("awaiting_login_since", "failed"),
     "awaiting_verification": ("unpack_finished_at", None),
     "failed": ("finished_at", None),
 }

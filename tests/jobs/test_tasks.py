@@ -261,3 +261,26 @@ def test_duplicate_pack_run_is_harmless(queued, omero):
     tasks.run_pack(queued.pk)
 
     assert omero.calls == []
+
+
+def test_pack_keeps_token_session_open(queued, omero):
+    # Logging out a token session ends every session joined with it (G2).
+    TransferJob.objects.filter(pk=queued.pk).update(source_user_label="(session token)")
+    omero.on_stream = write_archive(queued)
+
+    tasks.run_pack(queued.pk)
+
+    assert reload(queued).status == "awaiting_target_login"
+    assert "logout" not in omero.commands()
+
+
+def test_unpack_keeps_token_session_open(unpacking, omero, monkeypatch):
+    monkeypatch.setattr(tasks, "find_new_container", lambda *a: ("Dataset", 1))
+    TransferJob.objects.filter(pk=unpacking.pk).update(
+        target_user_label="(session token)"
+    )
+
+    tasks.run_unpack(unpacking.pk)
+
+    assert reload(unpacking).status == "awaiting_verification"
+    assert "logout" not in omero.commands()

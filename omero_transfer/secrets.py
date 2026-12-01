@@ -5,11 +5,12 @@ from collections.abc import Iterable
 
 # An SSO session token used as the username is a 36-character UUID.
 _SESSION_TOKEN = re.compile(r"^[0-9a-fA-F-]{36}$")
+TOKEN_LABEL = "(session token)"
 
 
 def user_label(user: str) -> str:
     """The username as it may be displayed: a session token is never shown."""
-    return "(session token)" if _SESSION_TOKEN.fullmatch(user) else user
+    return TOKEN_LABEL if _SESSION_TOKEN.fullmatch(user) else user
 
 
 _HEX = "[0-9a-fA-F]"
@@ -24,4 +25,4 @@ def mask(text: str, secrets: Iterable[str] = ()) -> str:
     for secret in secrets:
         if secret:
             text = text.replace(secret, "***")
-    return _ANY_SESSION_TOKEN.sub("(session token)", text)
+    return _ANY_SESSION_TOKEN.sub(TOKEN_LABEL, text)

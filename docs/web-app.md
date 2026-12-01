@@ -26,6 +26,7 @@ browser -> web (Django) -> queue (Redis) -> worker: pack -> archive volume -> wo
 5. When the archive is ready, the user logs in to the target again, and the unpack starts.
 6. After the unpack: a link to the new container in OMERO.web, and a checklist. The user checks
    the result and confirms; the archive is then deleted.
+   The archive is a `.zip` file, as in the example settings of the scripts.
 7. If the unpack fails, **Retry unpack with the existing archive** asks for the target login again
    and unpacks the same archive. There is no new pack.
 
@@ -85,7 +86,7 @@ All settings come from environment variables.
 | `REDIS_URL` | `redis://localhost:6379/0` | Queue. |
 | `TRANSFER_ARCHIVE_ROOT` | `/archives` | Archive volume. |
 | `TRANSFER_WORKERS` | `1` | Compose only: number of workers, which is how many transfers run at once. Size it with the archive volume. |
-| `TRANSFER_RETENTION_DAYS` | `7` | Archives that nobody confirms are deleted after this many days. |
+| `TRANSFER_RETENTION_DAYS` | `7` | An archive is deleted after this many days without a target login, without a confirmation, or after a failure. |
 | `TRANSFER_JOB_TIMEOUT_SECONDS` | `172800` | A pack or unpack that runs longer is stopped. |
 | `TRANSFER_KEEPALIVE_SECONDS` | `120` | How often waiting OMERO sessions are touched. Keep twice this under the OMERO idle timeout (600 s by default). |
 

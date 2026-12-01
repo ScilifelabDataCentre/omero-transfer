@@ -170,7 +170,7 @@ def logout_sessions(job: TransferJob) -> None:
     """Log out whatever sessions the job still holds; failures are ignored."""
     for side, server in (("source", job.source), ("target", job.target)):
         session_dir = job.session_dir(side)
-        if not session_dir.exists():
+        if not session_dir.exists() or job.keeps_session_open(side):
             continue
         cli = server.cli(session_dir)
         try:

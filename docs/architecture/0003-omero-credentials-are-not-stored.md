@@ -17,7 +17,7 @@ passwords until they are needed would mean storing them on the server.
 
 ## Decision
 
-The app never stores an OMERO password or token.
+The app never stores an OMERO password. It keeps only OMERO sessions.
 
 - **Source:** the web process logs in once, when the form is submitted. The job keeps only the
   OMERO session, in its own `OMERO_SESSIONDIR` on the archive volume. While the job waits in the
@@ -25,14 +25,21 @@ The app never stores an OMERO password or token.
   fails and asks the user to submit it again.
 - **Target:** after the pack, the job waits in a new state, `awaiting_target_login`, until the
   user logs in to the target again on the job page. The unpack then starts with that session.
-- Each side's session is logged out after its pack or unpack, as in the scripts. Two exceptions
-  keep an SSO token session open, because logging it out would also end the user's OMERO.web
-  session while they still need it: the checks before the job is queued, and a failed target
-  login.
+- A password login is logged out after its pack or unpack, as in the scripts.
+- An SSO token login is never logged out by the app. A token login joins the user's existing
+  OMERO session, and logging out ends that session for everyone who joined it: the user's other
+  jobs and their OMERO.web session (tested on OMERO 5.6). The scripts do log out; the app does
+  not, because it can run several jobs with the same token. The session ends when the user logs
+  out of OMERO.web or when it is idle for too long.
 
 ## Consequences
 
-- No password or token is written to the database, the queue, the logs or the disk.
+- No password is written anywhere. No password or token is written to the database, the queue
+  or the logs.
+- The OMERO session keys are kept on the archive volume, in the job's own directory (readable
+  only by the app), and deleted with the archive. For a token login that key is the token itself.
+  A key is useless once its session is closed; a token session stays open until the user logs out
+  of OMERO.web or it is idle for too long.
 - The user has to come back when the archive is ready. This matches the scripts, which also log
   in to the target only then.
 - There are 8 job states instead of the 7 in Jira.

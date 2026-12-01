@@ -1,5 +1,6 @@
 import pytest
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 
 from jobs.audit import record
 from jobs.models import (
@@ -118,3 +119,12 @@ def test_move_to_refuses_stale_status(job):
         stale.move_to("cancelled")
     job.refresh_from_db()
     assert job.status == "packing"
+
+
+def test_waiting_for_target_login_records_when(job):
+    job.move_to("packing")
+    before = timezone.now()
+
+    job.move_to("awaiting_target_login")
+
+    assert job.awaiting_login_since >= before
