@@ -180,7 +180,7 @@ def test_result_shows_link_and_checklist(logged_in, job):
     content = logged_in.get(f"/jobs/{job.pk}").content.decode()
 
     assert 'href="https://dst.example.org/webclient/?show=dataset-7"' in content
-    assert "Verify the transfer in OMERO.web on dst.example.org" in content
+    assert "Verify the transfer in OMERO.web on Target:" in content
     assert "Not transferred: Mask ROIs" in content
     assert "delete the archive" in content
 

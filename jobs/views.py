@@ -21,7 +21,6 @@ from jobs.services import (
 )
 from jobs.tasks import human_size
 from omero_transfer.errors import OmeroError
-from omero_transfer.hosts import host_only
 from omero_transfer.secrets import user_label
 
 RUNNING = ("queued", "packing", "unpacking")
@@ -86,7 +85,7 @@ def job_detail(request, pk, target_form=None):
             "archive_size": human_size(job.archive_size_bytes)
             if job.archive_size_bytes is not None
             else None,
-            "heading": checklist.HEADING.format(host=host_only(job.target.host)),
+            "heading": checklist.HEADING.format(server=job.target.name),
             "checklist": checklist.CHECKLIST,
             "not_copied": checklist.NOT_COPIED,
             "running": job.status in RUNNING,

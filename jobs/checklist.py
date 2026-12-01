@@ -4,7 +4,7 @@ README.md and docs/reference.md say the same with other words; which one
 is authoritative is an open question for Gökhan. Change it here only.
 """
 
-HEADING = "Verify the transfer in OMERO.web on {host}:"
+HEADING = "Verify the transfer in OMERO.web on {server}:"
 CHECKLIST = [
     "Project/Dataset tree, image count and thumbnails match the source.",
     "Spot-check tags, key-value pairs, file attachments, ratings and ROIs "
