@@ -14,6 +14,9 @@ The scripts in this repo do both stages for you, using
 [omero-cli-transfer](https://github.com/ome/omero-cli-transfer). You fill in one small settings
 file and run one command.
 
+There is also a [web app](docs/web-app.md) that does the same from a browser, run on a server
+that can reach both OMERO servers.
+
 ## Before you start
 
 Check all of these before your first transfer.
@@ -178,4 +181,6 @@ scripts/unpack.sh      # on the machine that can reach the target
 - [Passwords and single sign-on](docs/authentication.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Reference](docs/reference.md): every setting, every script, and what is copied
+- [Web app](docs/web-app.md): run it, configure it, and how it works
 - [For maintainers](docs/maintainers.md)
+- [Architecture decisions](docs/architecture/)
