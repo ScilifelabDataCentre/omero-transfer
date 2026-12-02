@@ -10,7 +10,7 @@
 {% if job.status == "awaiting_target_login" %}
   <h2>Waiting for you to log in to the target</h2>
   <p>The archive is ready{% if archive_size %} ({{ archive_size }}){% endif %}.
-    Log in to {{ job.target }} to unpack it into group {{ job.target_group }}.</p>
+    Paste a new session token for {{ job.target }} to unpack it into group {{ job.target_group }}.</p>
   <form method="post" action="{% url 'job_target_login' job.pk %}">{% csrf_token %}
     <fieldset>
       {{ target_form.non_field_errors }}

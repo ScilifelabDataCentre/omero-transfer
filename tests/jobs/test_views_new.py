@@ -19,7 +19,7 @@ def form_data(source, target):
         "source_server": source.pk, "source_auth": "password",
         "source_user": "alice", "source_password": "alice-pw",
         "source_group": "src-lab",
-        "target_server": target.pk, "target_auth": "token",
+        "target_server": target.pk,
         "target_token": TOKEN, "target_group": "dst-lab",
         "object_spec": "Dataset:1", "merge": "on",
     }  # fmt: skip
@@ -41,10 +41,43 @@ def test_only_enabled_servers_offered(logged_in, source, target):
     OmeroServer.objects.create(
         name="Old", host="old.example.org", web_url="https://old/", enabled=False
     )
+    OmeroServer.objects.create(
+        name="Old ours", host="old2.example.org", web_url="https://old2/",
+        enabled=False, receives_data=True,
+    )  # fmt: skip
 
-    choices = logged_in.get("/jobs/new").context["form"].fields["source_server"]
+    fields = logged_in.get("/jobs/new").context["form"].fields
 
-    assert [s.name for s in choices.queryset] == ["Source", "Target"]
+    assert [s.name for s in fields["source_server"].queryset] == ["Source"]
+    assert [s.name for s in fields["target_server"].queryset] == ["Target"]
+
+
+def test_our_server_cannot_be_the_source(logged_in, form_data, target):
+    form_data["source_server"] = target.pk
+
+    form = logged_in.post("/jobs/new", form_data).context["form"]
+
+    assert set(form.errors) == {"source_server"}
+
+
+def test_other_server_cannot_be_the_target(logged_in, form_data, source):
+    form_data["target_server"] = source.pk
+
+    form = logged_in.post("/jobs/new", form_data).context["form"]
+
+    assert set(form.errors) == {"target_server"}
+
+
+def test_target_asks_only_for_a_token(logged_in, form_data):
+    form_data.update(target_auth="password", target_user="bob", target_password="pw")
+    del form_data["target_token"]
+
+    form = logged_in.post("/jobs/new", form_data).context["form"]
+
+    assert [f.name for f in form.target_fields] == [
+        "target_server", "target_token", "target_group",
+    ]  # fmt: skip
+    assert set(form.errors) == {"target_token"}
 
 
 def test_password_side_requires_user_and_password(logged_in, form_data):
@@ -162,7 +195,7 @@ def test_new_transfer_hides_secrets_from_error_reports(logged_in, form_data):
     request = logged_in.post("/jobs/new", form_data).wsgi_request
 
     assert set(request.sensitive_post_parameters) == {
-        "source_password", "source_token", "target_password", "target_token",
+        "source_password", "source_token", "target_token",
     }  # fmt: skip
 
 

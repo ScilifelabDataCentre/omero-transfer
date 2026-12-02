@@ -43,9 +43,7 @@ def job_list(request):
     return render(request, "jobs/list.html", {"jobs": jobs})
 
 
-@sensitive_post_parameters(
-    "source_password", "source_token", "target_password", "target_token"
-)
+@sensitive_post_parameters("source_password", "source_token", "target_token")
 def new_transfer(request):
     form = NewTransferForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
@@ -131,7 +129,7 @@ def confirm(request, pk):
     )
 
 
-@sensitive_post_parameters("target_password", "target_token")
+@sensitive_post_parameters("target_token")
 @require_POST
 def target_login(request, pk):
     job = _own_job(request, pk)

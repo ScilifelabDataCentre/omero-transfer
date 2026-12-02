@@ -5,7 +5,9 @@ from jobs.models import AuditEvent, OmeroServer, TransferJob
 
 @admin.register(OmeroServer)
 class OmeroServerAdmin(admin.ModelAdmin):
-    list_display = ("name", "host", "effective_port", "web_url", "enabled")
+    list_display = (
+        "name", "host", "effective_port", "web_url", "enabled", "receives_data",
+    )  # fmt: skip
 
 
 class ReadOnlyAdmin(admin.ModelAdmin):

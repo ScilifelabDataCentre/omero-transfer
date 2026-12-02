@@ -4,6 +4,9 @@ from django.contrib.auth import get_user_model
 from jobs import views
 from jobs.models import TransferJob
 from omero_transfer.errors import CredentialsRefused
+from omero_transfer.secrets import TOKEN_LABEL
+
+TOKEN = "0f8fad5b-d9cb-469f-a165-70867728950e"
 
 
 @pytest.fixture
@@ -114,11 +117,11 @@ def test_cancel_finished_job_shows_error(logged_in, job):
 
 
 def test_target_login_form_only_when_awaiting(logged_in, job):
-    assert b'name="target_user"' not in logged_in.get(f"/jobs/{job.pk}").content
+    assert b'name="target_token"' not in logged_in.get(f"/jobs/{job.pk}").content
 
     with_archive(job, "awaiting_target_login")
 
-    assert b'name="target_user"' in logged_in.get(f"/jobs/{job.pk}").content
+    assert b'name="target_token"' in logged_in.get(f"/jobs/{job.pk}").content
 
 
 def test_target_login_starts_unpack(logged_in, job, omero, enqueued):
@@ -126,31 +129,46 @@ def test_target_login_starts_unpack(logged_in, job, omero, enqueued):
 
     response = logged_in.post(
         f"/jobs/{job.pk}/target-login",
-        {"target_auth": "password", "target_user": "bob", "target_password": "pw"},
+        {"target_token": TOKEN},
     )
 
     assert response.status_code == 302
     assert reload(job).status == "unpacking"
+    assert reload(job).target_user_label == TOKEN_LABEL
 
 
-def test_target_login_refused_shows_field_error(logged_in, job, monkeypatch):
+def test_target_login_takes_only_a_token(logged_in, job, omero, enqueued):
     job = with_archive(job, "awaiting_target_login")
-
-    def refuse(job, actor, creds):
-        raise CredentialsRefused("dst.example.org refused the login for bob", where="d")
-
-    monkeypatch.setattr(views, "provide_target_login", refuse)
 
     response = logged_in.post(
         f"/jobs/{job.pk}/target-login",
         {"target_auth": "password", "target_user": "bob", "target_password": "pw"},
     )
 
+    form = response.context["target_form"]
+    assert list(form.fields) == ["target_token"]
+    assert set(form.errors) == {"target_token"}
+    assert reload(job).status == "awaiting_target_login"
+
+
+def test_target_login_refused_shows_field_error(logged_in, job, monkeypatch):
+    job = with_archive(job, "awaiting_target_login")
+
+    def refuse(job, actor, creds):
+        raise CredentialsRefused("dst.example.org refused the token", where="d")
+
+    monkeypatch.setattr(views, "provide_target_login", refuse)
+
+    response = logged_in.post(
+        f"/jobs/{job.pk}/target-login",
+        {"target_token": TOKEN},
+    )
+
     assert response.status_code == 200
-    assert response.context["target_form"].errors["target_user"] == [
-        "dst.example.org refused the login for bob"
+    assert response.context["target_form"].errors["target_token"] == [
+        "dst.example.org refused the token"
     ]
-    assert b"pw" not in response.content.split(b"<body>")[1].replace(b"password", b"")
+    assert TOKEN.encode() not in response.content
 
 
 def test_retry_shown_only_with_archive(logged_in, job):
@@ -198,16 +216,18 @@ def test_confirm_deletes_archive_and_completes(logged_in, job):
 def test_target_login_hides_secrets_from_error_reports(logged_in, job):
     request = logged_in.post(f"/jobs/{job.pk}/target-login", {}).wsgi_request
 
-    assert set(request.sensitive_post_parameters) == {"target_password", "target_token"}
+    assert set(request.sensitive_post_parameters) == {"target_token"}
 
 
 def test_home_explains_the_tool(logged_in):
     content = logged_in.get("/").content.decode()
 
-    assert "Copy images, datasets or projects from one OMERO server to another." in (
-        content
+    assert (
+        "Copy images, datasets or projects from another OMERO server into the "
+        "National OMERO Resource (NOR)." in content
     )
-    assert "log in to the target server again" in content
+    assert "paste a new session token for the target server" in content
+    assert "you log in with a session token, not a password" in content
     assert "<details>" in content and "Before you start" in content
 
 
@@ -217,3 +237,4 @@ def test_target_login_explains_the_token(logged_in, job):
     content = logged_in.get(f"/jobs/{job.pk}").content.decode()
 
     assert 'class="tip"' in content and "obtain a session token here" in content
+    assert "Paste a new session token for Target" in content

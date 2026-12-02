@@ -28,7 +28,7 @@ def source(db):
 def target(db):
     return OmeroServer.objects.create(
         name="Target", host="ssl://dst.example.org",
-        web_url="https://dst.example.org/",
+        web_url="https://dst.example.org/", receives_data=True,
     )  # fmt: skip
 
 

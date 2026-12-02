@@ -128,3 +128,14 @@ def test_waiting_for_target_login_records_when(job):
     job.move_to("awaiting_target_login")
 
     assert job.awaiting_login_since >= before
+
+
+def test_servers_are_not_ours_unless_ticked():
+    field = OmeroServer._meta.get_field("receives_data")
+
+    assert OmeroServer().receives_data is False
+    assert field.verbose_name == "Ours (receives data)"
+    assert field.help_text == (
+        "Ticked: users can transfer into this server only. "
+        "Not ticked: users can transfer from this server only."
+    )

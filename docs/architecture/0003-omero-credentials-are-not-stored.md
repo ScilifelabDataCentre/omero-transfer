@@ -25,6 +25,8 @@ The app never stores an OMERO password. It keeps only OMERO sessions.
   fails and asks the user to submit it again.
 - **Target:** after the pack, the job waits in a new state, `awaiting_target_login`, until the
   user logs in to the target again on the job page. The unpack then starts with that session.
+  The target is always one of our servers, and its login is always a session token
+  ([ADR 0005](0005-one-way-into-our-servers.md)).
 - A password login is logged out after its pack or unpack, as in the scripts.
 - An SSO token login is never logged out by the app. A token login joins the user's existing
   OMERO session, and logging out ends that session for everyone who joined it: the user's other
@@ -45,6 +47,6 @@ The app never stores an OMERO password. It keeps only OMERO sessions.
 - There are 8 job states instead of the 7 in Jira.
 - The password is passed with `omero login -w`, as in the scripts. While that command runs, other
   processes in the same container can see it in the process list. Only the app's own processes
-  run there.
+  run there. Only a source login can be a password login.
 - A source session can still be lost, for example if the OMERO server restarts while the job
   waits. The user then submits the job again.

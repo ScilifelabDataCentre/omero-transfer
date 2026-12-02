@@ -4,6 +4,9 @@ The web app does the same transfer as the scripts, from a browser. It runs on a 
 reach both OMERO servers, so users install nothing. The scripts in `scripts/` still work and are
 unchanged.
 
+It moves data one way only: from another OMERO server into ours, the National OMERO Resource
+(NOR) ([ADR 0005](architecture/0005-one-way-into-our-servers.md)).
+
 ```
 browser -> web (Django) -> queue (Redis) -> worker: pack -> archive volume -> worker: unpack
 ```
@@ -11,8 +14,9 @@ browser -> web (Django) -> queue (Redis) -> worker: pack -> archive volume -> wo
 ## What a user does
 
 1. Log in to the app.
-2. **New transfer**: pick the source and target servers from the list, give credentials
-   (username and password, or an SSO session token) and the group on each side, the object
+2. **New transfer**: pick the source server (another platform) and the target server (ours)
+   from the lists. Log in to the source with a username and password, or an SSO session token;
+   log in to the target with a session token only. Give the group on each side, the object
    (`Dataset:1`, `Image:19-25`, `Dataset:1,4,7`) and whether to merge into an existing container.
 3. The app checks everything before it queues the job. Each problem is shown next to its field:
    - both servers can be reached;
@@ -23,7 +27,8 @@ browser -> web (Django) -> queue (Redis) -> worker: pack -> archive volume -> wo
    - Plates and Screens get a warning;
    - the estimated archive size fits on the archive volume.
 4. The job page shows the status, the log (secrets masked) and when each stage started and ended.
-5. When the archive is ready, the user logs in to the target again, and the unpack starts.
+5. When the archive is ready, the user pastes a new session token for the target, and the unpack
+   starts.
 6. After the unpack: a link to the new container in OMERO.web, and a checklist. The user checks
    the result and confirms; the archive is then deleted.
    The archive is a `.zip` file, as in the example settings of the scripts.
@@ -54,7 +59,9 @@ Open <http://localhost:8000> and log in. Then, in <http://localhost:8000/admin/>
 
 - **Omero servers**: add each server users may pick. The **host** can carry a prefix such as
   `ssl://omero.example.org`; the **port** is used only when there is no prefix. **OMERO.web URL** is the
-  OMERO.web address, used for the link to the new container.
+  OMERO.web address, used for the link to the new container. Tick **Ours (receives data)** on our
+  own servers: they are offered only as the target, all others only as the source. To test with
+  the one local OMERO, add it twice, once ticked and once not.
 - **Users**: add an account for each person who may use the app.
 
 `--profile omero` also starts a local OMERO 5.6 server (`omero-server`, root password `omero`)

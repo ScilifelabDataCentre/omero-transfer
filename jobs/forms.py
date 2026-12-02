@@ -12,9 +12,8 @@ SIDES = ("source", "target")
 TIPS = {
     "group": "The OMERO group that owns the data, or receives it. Name or number. "
     "On the target it must already exist, and you must be a member.",
-    "token": "For single sign-on users, who have no OMERO password. Log in to "
-    'OMERO.web, follow "obtain a session token here", paste the code. '
-    "Tokens expire; get a new one if refused.",
+    "token": "Log in to this server's OMERO.web, follow \"obtain a session token "
+    'here", paste the code. Tokens expire; get a new one if refused.',
     "object_spec": "The object you want to transfer, for example Dataset:1. To find "
     "its ID, go to OMERO.web, click the item and look at the right panel.",
     "merge": "Ticked: images go into the existing Project or Dataset with the same "
@@ -25,6 +24,13 @@ TIPS = {
 def _tip(field: forms.Field, name: str) -> forms.Field:
     field.tip = TIPS[name]
     return field
+
+
+def _token_field(prefix: str, required: bool) -> dict[str, forms.Field]:
+    field = forms.CharField(
+        label="Session token", required=required, widget=forms.PasswordInput
+    )
+    return {f"{prefix}token": _tip(field, "token")}
 
 
 def _credential_fields(prefix: str) -> dict[str, forms.Field]:
@@ -39,12 +45,7 @@ def _credential_fields(prefix: str) -> dict[str, forms.Field]:
         f"{prefix}password": forms.CharField(
             label="Password", required=False, widget=forms.PasswordInput
         ),
-        f"{prefix}token": _tip(
-            forms.CharField(
-                label="Session token", required=False, widget=forms.PasswordInput
-            ),
-            "token",
-        ),
+        **_token_field(prefix, required=False),
     }
 
 
@@ -57,6 +58,10 @@ def _check_credentials(form: forms.Form, prefix: str) -> None:
     for name in required:
         if not data.get(name):
             form.add_error(name, "This field is required.")
+
+
+def _token_credentials(data: dict, prefix: str) -> Credentials:
+    return credentials("token", "", "", data[f"{prefix}token"])
 
 
 def _credentials(data: dict, prefix: str) -> Credentials:
@@ -83,11 +88,18 @@ class NewTransferForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # One way only: from other servers into ours. Logins to ours use a token.
+        enabled = OmeroServer.objects.filter(enabled=True)
         for side in SIDES:
+            ours = side == "target"
             self.fields[f"{side}_server"] = forms.ModelChoiceField(
-                label="Server", queryset=OmeroServer.objects.filter(enabled=True)
+                label="Server", queryset=enabled.filter(receives_data=ours)
             )
-            self.fields.update(_credential_fields(f"{side}_"))
+            self.fields.update(
+                _token_field("target_", required=True)
+                if ours
+                else _credential_fields(f"{side}_")
+            )
             self.fields[f"{side}_group"] = _tip(
                 forms.CharField(label="Group", help_text="Name or numeric ID"), "group"
             )
@@ -109,11 +121,12 @@ class NewTransferForm(forms.Form):
             raise forms.ValidationError(str(error)) from error
 
     def clean(self):
-        for side in SIDES:
-            _check_credentials(self, f"{side}_")
+        _check_credentials(self, "source_")
         return self.cleaned_data
 
     def credentials(self, side: str) -> Credentials:
+        if side == "target":
+            return _token_credentials(self.cleaned_data, "target_")
         return _credentials(self.cleaned_data, f"{side}_")
 
     def spec(self) -> JobSpec:
@@ -131,11 +144,7 @@ class NewTransferForm(forms.Form):
 class TargetLoginForm(forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields.update(_credential_fields("target_"))
-
-    def clean(self):
-        _check_credentials(self, "target_")
-        return self.cleaned_data
+        self.fields.update(_token_field("target_", required=True))
 
     def credentials(self) -> Credentials:
-        return _credentials(self.cleaned_data, "target_")
+        return _token_credentials(self.cleaned_data, "target_")

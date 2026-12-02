@@ -51,6 +51,12 @@ class OmeroServer(models.Model):
     )
     web_url = models.URLField(verbose_name="OMERO.web URL")
     enabled = models.BooleanField(default=True)
+    receives_data = models.BooleanField(
+        "Ours (receives data)",
+        default=False,
+        help_text="Ticked: users can transfer into this server only. "
+        "Not ticked: users can transfer from this server only.",
+    )
 
     def __str__(self) -> str:
         return self.name
