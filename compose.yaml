@@ -7,6 +7,8 @@ x-app: &app
     target: app
   image: omero-transfer:local
   platform: linux/amd64
+  # Come back after a crash, e.g. a lost database or Redis connection.
+  restart: unless-stopped
   environment: &app-env
     DJANGO_SECRET_KEY: dev-only-not-secret
     DJANGO_DEBUG: "1"
@@ -45,7 +47,8 @@ services:
   # Integration tests with Java, against the local OMERO:
   #   docker compose --profile omero run --rm --build test
   test:
-    profiles: [omero]
+    # Only when asked for: docker compose --profile omero run --rm test
+    profiles: [test]
     build:
       context: .
       target: test
@@ -58,12 +61,14 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     # The queue only holds job ids. If Redis restarts, `maintain` puts the
     # waiting jobs back from PostgreSQL, so nothing is written to disk here.
     command: ["redis-server", "--save", "", "--appendonly", "no"]
 
   db:
     image: postgres:17-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: transfer
       POSTGRES_PASSWORD: transfer

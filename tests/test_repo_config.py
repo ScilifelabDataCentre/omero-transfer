@@ -75,3 +75,17 @@ def test_dockerfile_gunicorn_timeout():
 
     assert '"--timeout", "300"' in dockerfile
     assert '"--threads", "4"' in dockerfile
+
+
+def test_long_running_services_restart_after_a_crash():
+    # The scheduler died once on a DB error and stayed down; nothing kept
+    # waiting sessions alive after that.
+    services = _compose()["services"]
+    for name in ("web", "worker", "scheduler", "redis", "db"):
+        assert services[name].get("restart") == "unless-stopped", name
+
+
+def test_up_does_not_start_the_integration_tests():
+    # `docker compose --profile omero up` is how docs/web-app.md starts the app.
+    test = _compose()["services"]["test"]
+    assert "omero" not in test["profiles"]
