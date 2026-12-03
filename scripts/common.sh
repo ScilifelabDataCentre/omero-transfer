@@ -204,6 +204,13 @@ require_uv() {
         die "uv is not installed, see https://docs.astral.sh/uv/getting-started/installation/"
 }
 
+# omero-cli-transfer 1.3.2 can pack a file under a repeated folder, where
+# unpack cannot find it. Rewrites ARCHIVE only when that actually happened.
+repair_archive() {
+    uv run --quiet --project "$REPO_ROOT" python "$REPO_ROOT/scripts/fix_archive.py" "$ARCHIVE" ||
+        die "$ARCHIVE cannot be unpacked as it is, see the message above"
+}
+
 # Only logs out of sessions we created ourselves. check.sh sources this file
 # without ever logging in, and must not kill a session it did not start.
 logout_quietly() {
