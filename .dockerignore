@@ -13,3 +13,4 @@ configs/*.env
 .env
 *.env
 !*.env.example
+staticfiles/

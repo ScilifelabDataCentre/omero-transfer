@@ -2,6 +2,8 @@ from django.contrib import admin
 
 from jobs.models import AuditEvent, OmeroServer, TransferJob
 
+admin.site.site_header = admin.site.site_title = "OMERO transfer admin"
+
 
 @admin.register(OmeroServer)
 class OmeroServerAdmin(admin.ModelAdmin):

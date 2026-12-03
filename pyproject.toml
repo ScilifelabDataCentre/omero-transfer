@@ -29,6 +29,7 @@ web = [
     "psycopg[binary]>=3.2",
     "gunicorn>=23",
     "django-rq>=3.0",
+    "whitenoise>=6.8",
 ]
 
 [tool.uv]

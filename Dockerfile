@@ -38,6 +38,12 @@ RUN omero import --fetch-jars 5.6.14
 
 COPY . .
 
+# The admin's styles and icons, served by WhiteNoise. Collected as root, so the
+# app can read them but not change them.
+USER 0
+RUN DJANGO_DEBUG=1 python manage.py collectstatic --noinput
+USER 1000
+
 EXPOSE 8000
 # A preflight logs in to two servers and asks OMERO for sizes: allow 300 s,
 # and serve other users meanwhile.
