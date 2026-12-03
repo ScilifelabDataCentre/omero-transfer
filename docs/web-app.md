@@ -1,0 +1,124 @@
+# Web app
+
+The web app does the same transfer as the scripts, from a browser. It runs on a server that can
+reach both OMERO servers, so users install nothing. The scripts in `scripts/` still work and are
+unchanged.
+
+It moves data one way only: from another OMERO server into ours, the National OMERO Resource
+(NOR) ([ADR 0005](architecture/0005-one-way-into-our-servers.md)).
+
+```
+browser -> web (Django) -> queue (Redis) -> worker: pack -> archive volume -> worker: unpack
+```
+
+## What a user does
+
+1. Log in to the app.
+2. **New transfer**: pick the source server (another platform) and the target server (ours)
+   from the lists. Log in to the source with a username and password, or an SSO session token;
+   log in to the target with a session token only. Give the group on each side, the object
+   (`Dataset:1`, `Image:19-25`, `Dataset:1,4,7`) and whether to merge into an existing container.
+3. The app checks everything before it queues the job. Each problem is shown next to its field:
+   - both servers can be reached;
+   - both logins work;
+   - the group exists and the user is a member;
+   - the session is in the requested group;
+   - every object exists and can be read;
+   - Plates and Screens get a warning;
+   - the estimated archive size fits on the archive volume.
+4. The job page shows the status, the log (secrets masked) and when each stage started and ended.
+5. When the archive is ready, the user pastes a new session token for the target, and the unpack
+   starts.
+6. After the unpack: a link to the new container in OMERO.web, and a checklist. The user checks
+   the result and confirms; the archive is then deleted.
+   The archive is a `.zip` file, as in the example settings of the scripts.
+7. If the unpack fails, **Retry unpack with the existing archive** asks for the target login again
+   and unpacks the same archive. There is no new pack.
+
+Job states:
+
+```
+queued -> packing -> awaiting_target_login -> unpacking -> awaiting_verification -> completed
+   any of the first four -> failed or cancelled;   failed (archive kept) -> awaiting_target_login
+```
+
+`awaiting_target_login` is an extra state that Jira does not list; see
+[ADR 0003](architecture/0003-omero-credentials-are-not-stored.md).
+
+## Run it locally
+
+Trying it for the first time? Follow [Try the web app on your computer](try-the-web-app.md).
+
+You need Docker with Compose.
+
+```bash
+docker compose --profile omero up -d --build
+docker compose exec web python manage.py migrate
+docker compose exec web python manage.py createsuperuser
+```
+
+Open <http://localhost:8000> and log in. Then, in <http://localhost:8000/admin/>:
+
+- **Omero servers**: add each server users may pick. The **host** can carry a prefix such as
+  `ssl://omero.example.org`; the **port** is used only when there is no prefix. **OMERO.web URL** is the
+  OMERO.web address, used for the link to the new container. Tick **Ours (receives data)** on our
+  own servers: they are offered only as the target, all others only as the source. To test with
+  the one local OMERO, add it twice, once ticked and once not.
+- **Users**: add an account for each person who may use the app.
+
+`--profile omero` also starts a local OMERO 5.6 server (`omero-server`, root password `omero`)
+for testing. Leave it out to use real servers.
+
+## Services
+
+| Service | What it does |
+|---|---|
+| `web` | The pages. Logs in to OMERO when a user submits the form. |
+| `worker` | Runs pack and unpack, one job at a time per worker. |
+| `scheduler` | Keeps waiting sessions alive, notices lost jobs, deletes old archives. |
+| `redis` | The job queue, kept in memory only. If it loses its data, the scheduler requeues waiting jobs. |
+| `db` | PostgreSQL: users, servers, jobs, job logs, audit log. |
+
+Archives and each job's OMERO session directory live on the `archives` volume, shared by `web`,
+`worker` and `scheduler`.
+
+## Settings
+
+All settings come from environment variables.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DJANGO_SECRET_KEY` | none | Required unless `DJANGO_DEBUG=1`. |
+| `DJANGO_DEBUG` | off | `1` only for local development. |
+| `DJANGO_ALLOWED_HOSTS` | empty | Comma-separated host names of the app. |
+| `DATABASE_URL` | SQLite file | PostgreSQL URL. |
+| `REDIS_URL` | `redis://localhost:6379/0` | Queue. |
+| `TRANSFER_ARCHIVE_ROOT` | `/archives` | Archive volume. |
+| `TRANSFER_WORKERS` | `1` | Compose only: number of workers, which is how many transfers run at once. Size it with the archive volume. |
+| `TRANSFER_RETENTION_DAYS` | `7` | An archive is deleted after this many days without a target login, without a confirmation, or after a failure. |
+| `TRANSFER_JOB_TIMEOUT_SECONDS` | `172800` | A pack or unpack that runs longer is stopped. |
+| `TRANSFER_KEEPALIVE_SECONDS` | `120` | How often waiting OMERO sessions are touched. Keep twice this under the OMERO idle timeout (600 s by default). |
+
+## Before running it anywhere but your own computer
+
+- Set `DJANGO_DEBUG` off and a long random `DJANGO_SECRET_KEY`. With debug on, an unexpected
+  error page can show local variables, including a password.
+- Serve it over HTTPS only and turn on the settings that
+  `python manage.py check --deploy` asks for: `SECURE_HSTS_SECONDS`, `SECURE_SSL_REDIRECT`,
+  `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`.
+- Run `migrate` after each new release.
+
+## Tests
+
+```bash
+uv run --group web --group dev pytest -q                          # unit tests
+docker compose --profile omero run --rm --build test              # against the local OMERO
+```
+
+## Open questions
+
+- Which identity provider the app should use instead of local accounts
+  ([ADR 0002](architecture/0002-app-login-with-local-accounts.md)).
+- Which wording of the after-transfer checklist is authoritative. The app uses
+  `scripts/transfer.sh`; this README and `docs/reference.md` say it differently. Change it in
+  `jobs/checklist.py` only.

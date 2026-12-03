@@ -1,0 +1,16 @@
+.git
+.venv
+.superpowers
+.pytest_cache
+.ruff_cache
+__pycache__
+db.sqlite3
+transfers/
+*.zip
+*.tar
+transfer.env
+configs/*.env
+.env
+*.env
+!*.env.example
+staticfiles/

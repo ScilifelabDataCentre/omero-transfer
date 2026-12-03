@@ -1,0 +1,163 @@
+from dataclasses import replace
+
+from django.contrib import messages
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.http import require_POST
+
+from jobs import checklist
+from jobs.forms import NewTransferForm, TargetLoginForm
+from jobs.models import TransferJob
+from jobs.preflight import PreflightFailed, field_errors, preflight
+from jobs.services import (
+    ArchiveMissing,
+    WrongState,
+    cancel_job,
+    confirm_result,
+    provide_target_login,
+    retry_unpack,
+    submit_job,
+)
+from jobs.tasks import human_size
+from omero_transfer.errors import OmeroError
+from omero_transfer.secrets import user_label
+
+RUNNING = ("queued", "packing", "unpacking")
+LOG_PAGE = 500
+
+
+def _own_job(request, pk) -> TransferJob:
+    """Users only ever see their own jobs; anyone else's is a 404."""
+    return get_object_or_404(
+        TransferJob.objects.select_related("source", "target"),
+        pk=pk,
+        owner=request.user,
+    )
+
+
+def job_list(request):
+    jobs = TransferJob.objects.filter(owner=request.user).select_related(
+        "source", "target"
+    )
+    return render(request, "jobs/list.html", {"jobs": jobs})
+
+
+@sensitive_post_parameters("source_password", "source_token", "target_token")
+def new_transfer(request):
+    form = NewTransferForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        source = form.credentials("source")
+        try:
+            checked = preflight(form.spec(), source, form.credentials("target"))
+        except PreflightFailed as failed:
+            _add_errors(form, failed.errors)
+        else:
+            job = submit_job(
+                request.user,
+                replace(form.spec(), estimated_bytes=checked.estimated_bytes),
+                user_label(source.user),
+                checked.source_session,
+                notes=checked.notes,
+            )
+            for warning in checked.warnings:
+                messages.warning(request, warning)
+            return redirect("job_detail", pk=job.pk)
+    return render(request, "jobs/new.html", {"form": form})
+
+
+def job_detail(request, pk, target_form=None):
+    job = _own_job(request, pk)
+    if target_form is None and job.status == "awaiting_target_login":
+        target_form = TargetLoginForm()
+    return render(
+        request,
+        "jobs/detail.html",
+        {
+            "job": job,
+            "target_form": target_form,
+            "can_cancel": job.status in (*RUNNING, "awaiting_target_login"),
+            "can_retry": job.status == "failed"
+            and job.pack_finished_at is not None
+            and job.archive_path.exists(),
+            "archive_size": human_size(job.archive_size_bytes)
+            if job.archive_size_bytes is not None
+            else None,
+            "heading": checklist.HEADING.format(server=job.target.name),
+            "checklist": checklist.CHECKLIST,
+            "not_copied": checklist.NOT_COPIED,
+            "running": job.status in RUNNING,
+        },
+    )
+
+
+def job_log(request, pk):
+    job = _own_job(request, pk)
+    after = request.GET.get("after", "")
+    lines = job.lines.filter(id__gt=int(after) if after.isdigit() else 0)
+    return JsonResponse(
+        {
+            "lines": [
+                {"id": line.id, "at": line.at.isoformat(), "text": line.text}
+                for line in lines[:LOG_PAGE]
+            ],
+            "status": job.status,
+            "done": job.status not in RUNNING,
+        }
+    )
+
+
+@require_POST
+def cancel(request, pk):
+    return _act(request, _own_job(request, pk), cancel_job, "Cancelling the transfer.")
+
+
+@require_POST
+def retry(request, pk):
+    return _act(
+        request,
+        _own_job(request, pk),
+        retry_unpack,
+        "Log in to the target to unpack again.",
+    )
+
+
+@require_POST
+def confirm(request, pk):
+    return _act(
+        request, _own_job(request, pk), confirm_result, "Done. The archive was deleted."
+    )
+
+
+@sensitive_post_parameters("target_token")
+@require_POST
+def target_login(request, pk):
+    job = _own_job(request, pk)
+    form = TargetLoginForm(request.POST)
+    if form.is_valid():
+        creds = form.credentials()
+        try:
+            provide_target_login(job, request.user, creds)
+        except OmeroError as error:
+            _add_errors(form, field_errors("target", error, creds))
+        except (WrongState, ArchiveMissing) as error:
+            messages.error(request, str(error))
+            return redirect("job_detail", pk=job.pk)
+        else:
+            return redirect("job_detail", pk=job.pk)
+    return job_detail(request, pk, target_form=form)
+
+
+def _act(request, job, action, success: str):
+    try:
+        action(job, request.user)
+    except (WrongState, ArchiveMissing) as error:
+        messages.error(request, str(error))
+    else:
+        messages.success(request, success)
+    return redirect("job_detail", pk=job.pk)
+
+
+def _add_errors(form, errors: dict[str, str]) -> None:
+    for field, message in errors.items():
+        form.add_error(field if field in form.fields else None, message)

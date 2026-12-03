@@ -1,0 +1,116 @@
+# Local development only. Every password here is a throwaway default.
+#   docker compose up -d --build                 web app, worker, scheduler, redis, db
+#   docker compose --profile omero up -d         also a local OMERO server
+x-app: &app
+  build:
+    context: .
+    target: app
+  image: omero-transfer:local
+  platform: linux/amd64
+  # Come back after a crash, e.g. a lost database or Redis connection.
+  restart: unless-stopped
+  environment: &app-env
+    DJANGO_SECRET_KEY: dev-only-not-secret
+    DJANGO_DEBUG: "1"
+    DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+    DATABASE_URL: postgres://transfer:transfer@db:5432/transfer
+    REDIS_URL: redis://redis:6379/0
+    TRANSFER_ARCHIVE_ROOT: /archives
+  volumes:
+    # Archives and each job's OMERO session dir; web logs in, the worker
+    # packs and unpacks, the scheduler keeps sessions alive and cleans up.
+    - archives:/archives
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_started
+
+services:
+  web:
+    <<: *app
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  worker:
+    <<: *app
+    command: ["python", "manage.py", "rqworker", "transfers"]
+    deploy:
+      # One transfer per worker process: this is the concurrency limit.
+      # The archive volume must hold this many archives at once.
+      replicas: ${TRANSFER_WORKERS:-1}
+
+  scheduler:
+    <<: *app
+    command: ["python", "manage.py", "maintain"]
+
+  # Integration tests with Java, against the local OMERO:
+  #   docker compose --profile omero run --rm --build test
+  test:
+    # Only when asked for: docker compose --profile omero run --rm test
+    profiles: [test]
+    build:
+      context: .
+      target: test
+    platform: linux/amd64
+    environment:
+      OMERO_TEST_HOST: omero-server
+    command: ["pytest", "-m", "integration", "-q", "-p", "no:cacheprovider"]
+    depends_on:
+      - omero-server
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # The queue only holds job ids. If Redis restarts, `maintain` puts the
+    # waiting jobs back from PostgreSQL, so nothing is written to disk here.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: transfer
+      POSTGRES_PASSWORD: transfer
+      POSTGRES_DB: transfer
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U transfer -d transfer"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  omero-db:
+    profiles: [omero]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: omero
+      POSTGRES_PASSWORD: omero
+      POSTGRES_DB: omero
+    volumes:
+      - omero-db-data:/var/lib/postgresql/data
+
+  omero-server:
+    profiles: [omero]
+    image: openmicroscopy/omero-server:5.6.16
+    platform: linux/amd64
+    environment:
+      CONFIG_omero_db_host: omero-db
+      CONFIG_omero_db_user: omero
+      CONFIG_omero_db_pass: omero
+      CONFIG_omero_db_name: omero
+      ROOTPASS: omero
+    ports:
+      - "127.0.0.1:4063:4063"
+      - "127.0.0.1:4064:4064"
+    volumes:
+      - omero-data:/OMERO
+    depends_on:
+      - omero-db
+
+volumes:
+  archives:
+  db-data:
+  omero-db-data:
+  omero-data:
