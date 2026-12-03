@@ -8,8 +8,9 @@ usage() {
     cat <<EOF
 Usage: scripts/unpack.sh [-c CONFIG] [--merge]
 
-Logs in to \$DST as \$DST_USER in \$DST_GROUP, unpacks \$ARCHIVE and logs out
-again. The password is prompted for unless \$DST_PASSWORD is set in the
+Checks the folder layout of \$ARCHIVE and repairs it if needed (see
+scripts/fix.sh), then logs in to \$DST as \$DST_USER in \$DST_GROUP, unpacks
+\$ARCHIVE and logs out again. The password is prompted for unless \$DST_PASSWORD is set in the
 config. With single sign-on, put your session token in both \$DST_USER and
 \$DST_PASSWORD.
 
@@ -25,6 +26,9 @@ load_config
 print_config
 
 [[ -e "$ARCHIVE" ]] || die "archive not found: $ARCHIVE (run scripts/pack.sh first)"
+
+info "Checking the folder layout of $ARCHIVE"
+repair_archive
 
 info "Unpacking $ARCHIVE into $(host_only "$DST")${MERGE_FLAG[0]:+ (merge)}"
 transfer_on dst unpack ${MERGE_FLAG[@]+"${MERGE_FLAG[@]}"} "$ARCHIVE"

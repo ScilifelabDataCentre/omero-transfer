@@ -21,8 +21,9 @@ Settings given on the command line override the file.
 | --- | --- |
 | `scripts/check.sh` | Checks the settings, both servers and disk space. Changes nothing |
 | `scripts/pack.sh` | Downloads the data from the source into the archive |
-| `scripts/unpack.sh` | Uploads the archive to the target |
-| `scripts/transfer.sh` | All three in order, then offers to delete the archive |
+| `scripts/fix.sh` | Checks the folder layout of the archive and repairs it only if needed. Does not upload anything |
+| `scripts/unpack.sh` | Runs the same check as `fix.sh`, then uploads the archive to the target |
+| `scripts/transfer.sh` | Check, pack and unpack in order, then offers to delete the archive |
 
 Every script accepts `-c FILE` to use a different settings file and `-h` for help.
 `unpack.sh` and `transfer.sh` also accept `--merge`.

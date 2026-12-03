@@ -39,6 +39,13 @@ DST=ssl://omero.scilifelab.se
 Then unpack again. The archive from the earlier attempt can be reused; there is no need to pack a
 second time. Delete any empty projects or datasets the failed attempt left behind first.
 
+**The output shows `UNREADABLE_FILE` and a path with a folder repeated in it**, for example
+`.../uploads/Noemi Bosio/uploads/Noemi Bosio/image.czi`. The packing tool saved a file that was
+originally uploaded from inside a folder under that folder twice, so unpacking looked for it in
+the wrong place. `scripts/unpack.sh` now checks for this and moves such files back before
+uploading, so unpack again with the same archive. To check an archive without uploading it, run
+`scripts/fix.sh`. Delete any empty projects or datasets the failed attempt left behind first.
+
 **A second attempt at unpacking creates duplicates, or fails with a `clientPath` error.** A
 previous failed attempt left images behind on the target. Delete those partial imports in
 OMERO.web first, then unpack again.
