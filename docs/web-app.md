@@ -47,6 +47,8 @@ queued -> packing -> awaiting_target_login -> unpacking -> awaiting_verification
 
 ## Run it locally
 
+Trying it for the first time? Follow [Try the web app on your computer](try-the-web-app.md).
+
 You need Docker with Compose.
 
 ```bash
