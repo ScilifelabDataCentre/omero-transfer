@@ -116,7 +116,8 @@ def preflight(spec, source: Credentials, target: Credentials) -> Checked:
             raise PreflightFailed({"object_spec": mask(str(error))}) from error
 
         # pack writes the files, zips them, then deletes the files: ~2x at peak.
-        needed = 2 * estimate
+        # A layout repair then holds the zip, its files and the new zip: ~3x.
+        needed = 3 * estimate
         free = shutil.disk_usage(root).free - _reserved_bytes()
         if needed > free:
             raise PreflightFailed(
@@ -148,7 +149,8 @@ def preflight(spec, source: Credentials, target: Credentials) -> Checked:
 def _reserved_bytes() -> int:
     """Space other jobs will still take on the archive volume.
 
-    Not yet packed: ~2x the estimate (files, then the zip). Packed but not
+    Not yet packed: ~3x the estimate (a layout repair holds the zip, its
+    files and the new zip). Packed but not
     yet unpacked: unpack extracts the zip next to it, ~1x the archive more.
     """
     jobs = TransferJob.objects
@@ -159,7 +161,7 @@ def _reserved_bytes() -> int:
         status__in=("awaiting_target_login", "unpacking"),
         unpack_finished_at__isnull=True,
     ).aggregate(total=Sum("archive_size_bytes"))["total"]
-    return 2 * (to_pack or 0) + (to_unpack or 0)
+    return 3 * (to_pack or 0) + (to_unpack or 0)
 
 
 def _discard(cli, creds: Credentials) -> None:

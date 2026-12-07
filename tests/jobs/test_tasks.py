@@ -1,3 +1,5 @@
+import zipfile
+
 import pytest
 
 from jobs import tasks
@@ -26,10 +28,22 @@ def unpacking(job):
     return job
 
 
-def write_archive(job):
+def make_zip(path, recorded, packed):
+    """An archive whose transfer.xml lists recorded, holding the files packed."""
+    entries = "".join(
+        f"<CLITransferServerPath><Path>{p}</Path></CLITransferServerPath>"
+        for p in recorded
+    )
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("transfer.xml", f"<OME>{entries}</OME>")
+        for name in packed:
+            zf.writestr(name, b"x" * 2048)
+
+
+def write_archive(job, recorded=("1/img.tif",), packed=("1/img.tif",)):
     def on_stream(args):
         if args[:2] == ["transfer", "pack"]:
-            job.archive_path.write_bytes(b"x" * 2048)
+            make_zip(job.archive_path, recorded, packed)
 
     return on_stream
 
@@ -47,15 +61,82 @@ def test_pack_success_records_size_and_md5(queued, omero):
     job = reload(queued)
     assert job.status == "awaiting_target_login"
     assert job.pack_started_at and job.pack_finished_at
-    assert job.archive_size_bytes == 2048
+    size = job.archive_path.stat().st_size
+    assert job.archive_size_bytes == size
     assert job.archive_md5 == archive_md5(job.archive_path)
     texts = list(job.lines.values_list("text", flat=True))
     assert texts[:2] == ["packing Dataset:1", "done"]
-    assert "archive size: 2.0 KiB" in texts
+    assert f"archive size: {tasks.human_size(size)}" in texts
     assert omero.commands() == ["sessions", "pack", "logout"]
     assert ["transfer", "pack", "Dataset:1", str(job.archive_path)] in [
         args for _, args in omero.calls
     ]
+
+
+def test_pack_checks_archive_layout(queued, omero):
+    omero.on_stream = write_archive(queued)
+
+    tasks.run_pack(queued.pk)
+
+    job = reload(queued)
+    assert job.status == "awaiting_target_login"
+    texts = list(job.lines.values_list("text", flat=True))
+    assert "checking the archive folder layout" in texts
+    assert "Archive layout OK, nothing to repair" in texts
+
+
+def test_pack_repairs_repeated_folder_before_md5(queued, omero):
+    omero.on_stream = write_archive(
+        queued,
+        recorded=["1/uploads/a/img.tif"],
+        packed=["1/uploads/a/uploads/a/img.tif"],
+    )
+
+    tasks.run_pack(queued.pk)
+
+    job = reload(queued)
+    assert job.status == "awaiting_target_login"
+    with zipfile.ZipFile(job.archive_path) as zf:
+        assert "1/uploads/a/img.tif" in zf.namelist()
+    assert job.archive_md5 == archive_md5(job.archive_path)
+    assert job.archive_size_bytes == job.archive_path.stat().st_size
+    texts = list(job.lines.values_list("text", flat=True))
+    assert any("Moved 1 file(s)" in t for t in texts)
+
+
+def test_pack_unrepairable_archive_fails_and_keeps_it(queued, omero):
+    omero.on_stream = write_archive(queued, recorded=["1/img.tif"], packed=[])
+
+    tasks.run_pack(queued.pk)
+
+    job = reload(queued)
+    assert job.status == "failed"
+    assert job.error_message == "the archive cannot be unpacked as it is; see the log"
+    assert job.pack_finished_at is None
+    assert job.archive_path.exists()
+    assert not (job.workdir / "sessions").exists()
+    texts = list(job.lines.values_list("text", flat=True))
+    assert any("are not in the archive" in t for t in texts)
+
+
+def test_cancel_during_archive_repair(queued, omero, monkeypatch):
+    omero.on_stream = write_archive(queued)
+    repair = tasks.repair_archive
+
+    def repair_then_cancel(job):
+        usable = repair(job)
+        TransferJob.objects.filter(pk=job.pk).update(cancel_requested=True)
+        return usable
+
+    monkeypatch.setattr(tasks, "repair_archive", repair_then_cancel)
+
+    tasks.run_pack(queued.pk)
+
+    job = reload(queued)
+    assert job.status == "cancelled"
+    assert job.finished_at is not None
+    assert not job.workdir.exists()
+    assert "pack cancelled" in job.lines.values_list("text", flat=True)
 
 
 def test_pack_failure_sets_failed(queued, omero):

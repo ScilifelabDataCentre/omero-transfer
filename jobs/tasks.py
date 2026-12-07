@@ -6,6 +6,8 @@ log, stops omero when the user cancels, and always logs out.
 """
 
 import shutil
+import subprocess
+import sys
 import time
 
 from django.conf import settings
@@ -57,15 +59,33 @@ def run_pack(job_id: int) -> None:
         _fail(job, reason)
         delete_workdir(job)  # a partial archive is of no use to anyone
         return
+    # Before the md5: a repair rewrites the archive, and unpack stores its md5.
+    if not repair_archive(job):
+        # The archive is kept for a maintainer to look at; retention deletes it.
+        _fail(job, "the archive cannot be unpacked as it is; see the log")
+        logout_sessions(job)
+        shutil.rmtree(job.workdir / "sessions", ignore_errors=True)
+        return
 
     size = job.archive_path.stat().st_size
     job.log(f"archive size: {human_size(size)}")
-    job.move_to(
-        "awaiting_target_login",
-        pack_finished_at=timezone.now(),
-        archive_size_bytes=size,
-        archive_md5=archive_md5(job.archive_path),
-    )
+    try:
+        job.move_to(
+            "awaiting_target_login",
+            # A cancel asked for during the repair or the md5 wins.
+            expect={"cancel_requested": False},
+            pack_finished_at=timezone.now(),
+            archive_size_bytes=size,
+            archive_md5=archive_md5(job.archive_path),
+        )
+    except InvalidTransition:
+        job.refresh_from_db(fields=["status", "cancel_requested"])
+        if job.status != "packing" or not job.cancel_requested:
+            raise
+        job.move_to("cancelled", finished_at=timezone.now())
+        job.log("pack cancelled")
+        logout_sessions(job)
+        delete_workdir(job)
 
 
 def run_unpack(job_id: int) -> None:
@@ -117,6 +137,26 @@ def run_unpack(job_id: int) -> None:
         new_container_type=found[0] if found else "",
         new_container_id=found[1] if found else None,
     )
+
+
+def repair_archive(job: TransferJob) -> bool:
+    """Run the scripts' layout repair (unpack.sh does the same); True if usable.
+
+    omero-cli-transfer 1.3.2 can pack a file under a repeated folder, where
+    unpack cannot find it. scripts/fix_archive.py rewrites the archive only
+    when that happened.
+    """
+    job.log("checking the archive folder layout")
+    script = settings.BASE_DIR / "scripts" / "fix_archive.py"
+    result = subprocess.run(
+        [sys.executable, str(script), str(job.archive_path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        check=False,
+    )
+    job.log_many(result.stdout.splitlines())
+    return result.returncode == 0
 
 
 def human_size(size: int) -> str:

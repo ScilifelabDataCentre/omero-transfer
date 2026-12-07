@@ -27,7 +27,10 @@ browser -> web (Django) -> queue (Redis) -> worker: pack -> archive volume -> wo
    - Plates and Screens get a warning;
    - the estimated archive size fits on the archive volume.
 4. The job page shows the status, the log (secrets masked) and when each stage started and ended.
-5. When the archive is ready, the user pastes a new session token for the target, and the unpack
+5. After the pack, the worker runs `scripts/fix_archive.py`, as `scripts/unpack.sh` does: if
+   omero-cli-transfer packed files under a repeated folder, it moves them back. An archive it
+   cannot repair fails the job and is kept for a maintainer.
+   When the archive is ready, the user pastes a new session token for the target, and the unpack
    starts.
 6. After the unpack: a link to the new container in OMERO.web, and a checklist. The user checks
    the result and confirms; the archive is then deleted.

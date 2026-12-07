@@ -111,10 +111,37 @@ def test_space_counts_queued_jobs(spec, omero, reachable, job, monkeypatch):
     monkeypatch.setattr(
         pf.shutil, "disk_usage", lambda p: type("U", (), {"free": free})
     )
-    omero.usage = CommandResult(0, "3000\n")  # needs 6000
+    omero.usage = CommandResult(0, "3000\n")  # needs 9000
     assert run(spec).estimated_bytes == 3000
 
-    TransferJob.objects.filter(pk=job.pk).update(estimated_bytes=2500)  # holds 5000
+    TransferJob.objects.filter(pk=job.pk).update(estimated_bytes=2500)  # holds 7500
+    with pytest.raises(PreflightFailed):
+        run(spec)
+
+
+def test_space_allows_for_an_archive_repair(spec, omero, reachable, monkeypatch):
+    # pack peaks at 2x; repairing the zip (zip + files + new zip) at 3x.
+    monkeypatch.setattr(
+        pf.shutil, "disk_usage", lambda p: type("U", (), {"free": 10_000})
+    )
+    omero.usage = CommandResult(0, "3000\n")  # needs 9000
+    assert run(spec).estimated_bytes == 3000
+
+    omero.usage = CommandResult(0, "3500\n")  # needs 10500
+    with pytest.raises(PreflightFailed) as caught:
+        run(spec)
+    assert "needs about 10.3 KiB" in caught.value.errors["__all__"]
+
+
+def test_space_reserves_3x_for_jobs_not_yet_packed(
+    spec, omero, reachable, job, monkeypatch
+):
+    monkeypatch.setattr(
+        pf.shutil, "disk_usage", lambda p: type("U", (), {"free": 10_000})
+    )
+    omero.usage = CommandResult(0, "1000\n")  # needs 3000
+    TransferJob.objects.filter(pk=job.pk).update(estimated_bytes=2500)  # holds 7500
+
     with pytest.raises(PreflightFailed):
         run(spec)
 
@@ -190,7 +217,7 @@ def test_space_counts_archives_waiting_to_unpack(
     monkeypatch.setattr(
         pf.shutil, "disk_usage", lambda p: type("U", (), {"free": 10_000})
     )
-    omero.usage = CommandResult(0, "3000\n")  # needs 6000
+    omero.usage = CommandResult(0, "3000\n")  # needs 9000
     TransferJob.objects.filter(pk=job.pk).update(
         status="awaiting_target_login", archive_size_bytes=4500
     )  # unpack extracts the zip next to it: 4500 more
