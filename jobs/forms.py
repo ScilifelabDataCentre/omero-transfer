@@ -43,7 +43,7 @@ def _credential_fields(prefix: str) -> dict[str, forms.Field]:
         ),
         f"{prefix}user": forms.CharField(label="Username", required=False),
         f"{prefix}password": forms.CharField(
-            label="Password", required=False, widget=forms.PasswordInput
+            label="Password", required=False, strip=False, widget=forms.PasswordInput
         ),
         **_token_field(prefix, required=False),
     }
