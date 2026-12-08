@@ -104,7 +104,12 @@ def provide_target_login(job: TransferJob, actor, creds) -> None:
         discard_login()  # another submit won, or the job was cancelled
         raise WrongState("the job is no longer waiting for a target login") from None
     shutil.rmtree(target_dir, ignore_errors=True)  # left by an earlier attempt
-    login_dir.rename(target_dir)
+    try:
+        login_dir.rename(target_dir)
+    except FileNotFoundError:
+        # Cancelled right after the claim: the cancel deleted the job folder.
+        discard_login()
+        raise WrongState("the job was cancelled") from None
     audit.record("target_login", actor=actor, job=job)
     job.rq_job_id = queue.enqueue("jobs.tasks.run_unpack", job.pk)
     job.save(update_fields=["rq_job_id"])

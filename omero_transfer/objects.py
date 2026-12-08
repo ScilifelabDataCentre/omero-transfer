@@ -46,6 +46,7 @@ def expand_ids(value: str) -> list[int]:
         if end < start:
             raise InvalidObject(f"the range {part} goes backwards; write {end}-{start}")
         ranges.append(range(start, end + 1))
-    if sum(len(r) for r in ranges) > MAX_IDS:
+    # Plain subtraction: len() of a range past sys.maxsize raises OverflowError.
+    if sum(r.stop - r.start for r in ranges) > MAX_IDS:
         raise InvalidObject(f"at most {MAX_IDS} IDs per transfer (got '{value}')")
     return [i for r in ranges for i in r]

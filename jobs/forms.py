@@ -1,6 +1,6 @@
 from django import forms
 
-from jobs.models import OmeroServer
+from jobs.models import OmeroServer, TransferJob
 from jobs.preflight import Credentials, credentials
 from jobs.services import JobSpec
 from omero_transfer.objects import InvalidObject, expand_ids, validate_object
@@ -78,6 +78,7 @@ class NewTransferForm(forms.Form):
         forms.CharField(
             label="What to transfer",
             help_text="For example Image:19, Dataset:1,4,7 or Image:19-25",
+            max_length=TransferJob._meta.get_field("object_spec").max_length,
         ),
         "object_spec",
     )

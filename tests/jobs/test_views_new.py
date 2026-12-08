@@ -181,13 +181,25 @@ def test_token_is_never_rendered(logged_in, form_data, monkeypatch):
     assert b"alice-pw" not in response.content
 
 
-@pytest.mark.parametrize("bad", ["Image:19-250000000", "Image:25-19"])
+@pytest.mark.parametrize(
+    "bad", ["Image:19-250000000", "Image:25-19", "Image:1-250000000000000000000"]
+)
 def test_unreasonable_ranges_rejected_on_field(logged_in, form_data, bad):
     form_data["object_spec"] = bad
 
     form = logged_in.post("/jobs/new", form_data).context["form"]
 
     assert "object_spec" in form.errors
+
+
+def test_object_spec_longer_than_the_model_allows(logged_in, form_data):
+    # 200 IDs are well under MAX_IDS but 2005 characters long.
+    form_data["object_spec"] = "Image:" + ",".join(str(10**8 + i) for i in range(200))
+
+    form = logged_in.post("/jobs/new", form_data).context["form"]
+
+    assert "at most 1000 characters" in form.errors["object_spec"][0]
+    assert not TransferJob.objects.exists()
 
 
 def test_new_transfer_hides_secrets_from_error_reports(logged_in, form_data):

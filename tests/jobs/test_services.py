@@ -259,6 +259,25 @@ def test_second_target_login_loses_and_keeps_winner_session(job, user, omero, en
     assert enqueued == [("jobs.tasks.run_unpack", job.pk)]
 
 
+def test_target_login_cancelled_meanwhile(job, user, omero, enqueued, monkeypatch):
+    at_awaiting_target_login(job)
+    move_to = TransferJob.move_to
+
+    def cancel_right_after_the_claim(self, status, **kwargs):
+        move_to(self, status, **kwargs)
+        if status == "unpacking":
+            services.cancel_job(TransferJob.objects.get(pk=self.pk), user)
+
+    monkeypatch.setattr(TransferJob, "move_to", cancel_right_after_the_claim)
+
+    with pytest.raises(services.WrongState):
+        services.provide_target_login(job, user, Credentials("bob", PASSWORD))
+
+    assert TransferJob.objects.get(pk=job.pk).status == "cancelled"
+    assert not job.workdir.exists()
+    assert enqueued == []
+
+
 def test_retry_refuses_archive_already_claimed(job, user):
     at_awaiting_target_login(job)
     job.move_to("unpacking", unpack_started_at=timezone.now())

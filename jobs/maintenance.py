@@ -46,8 +46,12 @@ def keepalive_sessions(strikes: dict[int, int]) -> int:
     return kept
 
 
-def reconcile_with_queue() -> None:
-    """Fix jobs the queue lost: after a worker crash or a Redis restart."""
+def reconcile_with_queue(lost: set[int]) -> None:
+    """Fix jobs the queue lost: after a worker crash or a Redis restart.
+
+    ``lost`` holds the waiting jobs found without an rq job last round and is
+    kept by the caller between rounds.
+    """
     # Jobs first, workers second: a worker registers its rq job before the job
     # moves to packing or unpacking, so a job that starts in between is seen.
     jobs = list(_running_jobs())
@@ -65,8 +69,13 @@ def reconcile_with_queue() -> None:
         logout_sessions(job)
         if job.pack_finished_at is None:
             delete_workdir(job)  # a partial pack; a finished one can be retried
-    for job in _waiting_jobs():
-        if not queue.job_pending(job.rq_job_id):
+    # submit_job and provide_target_login make a job wait a moment before its
+    # session and rq id are in place, so only a job lost two rounds running
+    # is queued again.
+    waiting = list(_waiting_jobs())
+    still_lost = {job.pk for job in waiting if not queue.job_pending(job.rq_job_id)}
+    for job in waiting:
+        if job.pk in still_lost and job.pk in lost:
             task = (
                 "jobs.tasks.run_pack"
                 if job.status == "queued"
@@ -74,6 +83,9 @@ def reconcile_with_queue() -> None:
             )
             job.rq_job_id = queue.enqueue(task, job.pk)
             job.save(update_fields=["rq_job_id"])
+            still_lost.discard(job.pk)
+    lost.clear()
+    lost.update(still_lost)
 
 
 def _waiting_jobs():

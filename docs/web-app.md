@@ -94,6 +94,7 @@ All settings come from environment variables.
 | `DJANGO_SECRET_KEY` | none | Required unless `DJANGO_DEBUG=1`. |
 | `DJANGO_DEBUG` | off | `1` only for local development. |
 | `DJANGO_ALLOWED_HOSTS` | empty | Comma-separated host names of the app. |
+| `DJANGO_HTTPS` | off | `1` behind an HTTPS proxy: redirects to HTTPS (except `/healthz`), secure cookies, HSTS for an hour, and trusts the proxy's `X-Forwarded-Proto`. |
 | `DATABASE_URL` | SQLite file | PostgreSQL URL. |
 | `REDIS_URL` | `redis://localhost:6379/0` | Queue. |
 | `TRANSFER_ARCHIVE_ROOT` | `/archives` | Archive volume. |
@@ -106,9 +107,10 @@ All settings come from environment variables.
 
 - Set `DJANGO_DEBUG` off and a long random `DJANGO_SECRET_KEY`. With debug on, an unexpected
   error page can show local variables, including a password.
-- Serve it over HTTPS only and turn on the settings that
+- Serve it over HTTPS only and set `DJANGO_HTTPS=1`. That turns on what
   `python manage.py check --deploy` asks for: `SECURE_HSTS_SECONDS`, `SECURE_SSL_REDIRECT`,
-  `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`.
+  `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`. The proxy in front must set
+  `X-Forwarded-Proto`.
 - Run `migrate` after each new release.
 
 ## Tests

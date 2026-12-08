@@ -26,6 +26,18 @@ ALLOWED_HOSTS = [
     if h.strip()
 ]
 
+# Behind an HTTPS proxy (the cluster's ingress): one switch for everything
+# `check --deploy` asks for, so none is forgotten.
+if os.environ.get("DJANGO_HTTPS") == "1":
+    SECURE_SSL_REDIRECT = True
+    SECURE_REDIRECT_EXEMPT = [r"^healthz$"]  # health checks use plain HTTP
+    # The proxy says whether the browser used HTTPS; without this, every
+    # request looks like HTTP and the redirect never ends.
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 3600  # short until HTTPS is known to work everywhere
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",

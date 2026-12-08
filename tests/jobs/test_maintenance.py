@@ -136,7 +136,7 @@ def test_maintain_once_runs_all(monkeypatch):
     monkeypatch.setattr(
         maintenance, "keepalive_sessions", lambda s: ran.append("k") or 0
     )
-    monkeypatch.setattr(maintenance, "reconcile_with_queue", lambda: ran.append("r"))
+    monkeypatch.setattr(maintenance, "reconcile_with_queue", lambda s: ran.append("r"))
     monkeypatch.setattr(maintenance, "purge_expired", lambda now: ran.append("p") or [])
 
     call_command("maintain", "--once")
@@ -164,7 +164,7 @@ def test_reconcile_fails_pack_whose_worker_died(job, omero, rq_state):
     job.move_to("packing", rq_job_id="rq-dead")
     job.workdir.mkdir(parents=True)
 
-    maintenance.reconcile_with_queue()
+    maintenance.reconcile_with_queue(set())
 
     job = reload(job)
     assert job.status == "failed"
@@ -178,7 +178,7 @@ def test_reconcile_keeps_archive_of_dead_unpack(job, omero, rq_state):
         job, "unpacking", pack_finished_at=now, unpack_started_at=now, rq_job_id="x"
     )
 
-    maintenance.reconcile_with_queue()
+    maintenance.reconcile_with_queue(set())
 
     job = reload(job)
     assert job.status == "failed"
@@ -189,7 +189,7 @@ def test_reconcile_leaves_running_job_alone(job, rq_state):
     job.move_to("packing", rq_job_id="rq-1")
     rq_state["running"].add("rq-1")
 
-    maintenance.reconcile_with_queue()
+    maintenance.reconcile_with_queue(set())
 
     assert reload(job).status == "packing"
 
@@ -206,7 +206,7 @@ def test_reconcile_spares_job_that_starts_meanwhile(queued, monkeypatch, enqueue
     )
     monkeypatch.setattr("jobs.queue.job_pending", lambda i: True)
 
-    maintenance.reconcile_with_queue()
+    maintenance.reconcile_with_queue(set())
 
     assert reload(queued).status == "packing"
     assert queued.workdir.exists()
@@ -226,18 +226,44 @@ def test_purge_skips_job_retried_meanwhile(job):
 
 def test_reconcile_requeues_lost_waiting_job(job, rq_state, enqueued):
     TransferJob.objects.filter(pk=job.pk).update(rq_job_id="lost")
+    lost = set()
 
-    maintenance.reconcile_with_queue()
+    maintenance.reconcile_with_queue(lost)
+    maintenance.reconcile_with_queue(lost)
 
     assert enqueued == [("jobs.tasks.run_pack", job.pk)]
     assert reload(job).rq_job_id == "rq-1"
+    assert lost == set()
+
+
+def test_reconcile_waits_one_round_before_requeueing(job, rq_state, enqueued):
+    # submit_job and provide_target_login make a job wait a moment before its
+    # session and rq id are in place; one round apart is far longer than that.
+    TransferJob.objects.filter(pk=job.pk).update(rq_job_id="")
+    lost = set()
+
+    maintenance.reconcile_with_queue(lost)
+
+    assert enqueued == []
+    assert lost == {job.pk}
+
+
+def test_reconcile_forgets_job_that_is_queued_again(job, rq_state, enqueued):
+    TransferJob.objects.filter(pk=job.pk).update(rq_job_id="rq-9")
+    lost = {job.pk}  # seen lost last round
+    rq_state["pending"].add("rq-9")  # its rq id was saved meanwhile
+
+    maintenance.reconcile_with_queue(lost)
+
+    assert enqueued == []
+    assert lost == set()
 
 
 def test_reconcile_leaves_pending_waiting_job(job, rq_state, enqueued):
     TransferJob.objects.filter(pk=job.pk).update(rq_job_id="rq-9")
     rq_state["pending"].add("rq-9")
 
-    maintenance.reconcile_with_queue()
+    maintenance.reconcile_with_queue(set())
 
     assert enqueued == []
 

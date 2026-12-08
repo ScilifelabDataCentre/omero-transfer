@@ -66,7 +66,13 @@ def test_expand_ids():
 
 
 @pytest.mark.parametrize(
-    "bad", ["Image:19-250000000", "Image:25-19", "Image:1-6000,7000-12000"]
+    "bad",
+    [
+        "Image:19-250000000",
+        "Image:25-19",
+        "Image:1-6000,7000-12000",
+        "Image:1-250000000000000000000",  # too long for len(range(...))
+    ],
 )
 def test_expand_ids_rejects_unreasonable_ranges(bad):
     with pytest.raises(InvalidObject):
