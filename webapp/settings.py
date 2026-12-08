@@ -14,11 +14,6 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 DEBUG = os.environ.get("DJANGO_DEBUG") == "1"
 
-SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "0"))
-SECURE_SSL_REDIRECT = os.environ.get("SECURE_SSL_REDIRECT") == "1"
-SESSION_COOKIE_SECURE = os.environ.get("SESSION_COOKIE_SECURE") == "1"
-CSRF_COOKIE_SECURE = os.environ.get("CSRF_COOKIE_SECURE") == "1"
-
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
 if not SECRET_KEY and not DEBUG:
     raise ImproperlyConfigured(
