@@ -48,8 +48,11 @@ def keepalive_sessions(strikes: dict[int, int]) -> int:
 
 def reconcile_with_queue() -> None:
     """Fix jobs the queue lost: after a worker crash or a Redis restart."""
+    # Jobs first, workers second: a worker registers its rq job before the job
+    # moves to packing or unpacking, so a job that starts in between is seen.
+    jobs = list(_running_jobs())
     running = queue.running_job_ids()
-    for job in _running_jobs():
+    for job in jobs:
         if job.rq_job_id in running:
             continue
         message = "the worker stopped unexpectedly; see the log"
@@ -135,11 +138,24 @@ def purge_expired(now: datetime) -> list[int]:
                         archive_deleted_at=now,
                     )
                     job.log(message)
-                else:
-                    TransferJob.objects.filter(pk=job.pk).update(archive_deleted_at=now)
+                elif not _claim_archive(job, status, now):
+                    continue  # the user acted on it meanwhile
             except InvalidTransition:
                 continue  # the user acted on it meanwhile
             delete_workdir(job)
             audit.record("archive_expired", job=job, days=days)
             purged.append(job.pk)
     return purged
+
+
+def _claim_archive(job: TransferJob, status: str, now: datetime) -> bool:
+    """Mark the archive deleted, only if the job is still as it was read.
+
+    retry_unpack expects archive_deleted_at to be empty, so of a retry and
+    this, only the first one wins.
+    """
+    return bool(
+        TransferJob.objects.filter(
+            pk=job.pk, status=status, archive_deleted_at__isnull=True
+        ).update(archive_deleted_at=now)
+    )

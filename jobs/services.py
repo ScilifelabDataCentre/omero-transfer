@@ -6,6 +6,7 @@ session dir, where the worker (and the scheduler's keepalive) pick it up.
 """
 
 import shutil
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -79,18 +80,31 @@ def provide_target_login(job: TransferJob, actor, creds) -> None:
     if not job.archive_path.exists():
         raise ArchiveMissing("the archive is gone; submit the transfer again")
     target_dir = job.session_dir("target")
-    target_dir.mkdir(parents=True, exist_ok=True)
-    cli = job.target.cli(target_dir)
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
+    # Each request logs in in its own folder, so two submits at once never
+    # touch each other's session; the one that claims the job moves it into
+    # place, as submit_job does for the source.
+    login_dir = Path(tempfile.mkdtemp(dir=target_dir.parent, prefix="target-login-"))
+    cli = job.target.cli(login_dir)
+
+    def discard_login():
+        # A token login is not logged out: that would end its OMERO.web session.
+        if creds.kind != "token":
+            cli.logout()
+        shutil.rmtree(login_dir, ignore_errors=True)
+
     try:
         cli.login(job.target.host, job.target_group, creds.user, creds.password)
     except OmeroError:
-        # A half-done login (e.g. wrong group) must not be reused next time;
-        # a token login is not logged out, that would end its OMERO.web session.
-        if creds.kind != "token":
-            cli.logout()
-        shutil.rmtree(target_dir, ignore_errors=True)
+        discard_login()  # a half-done login (e.g. wrong group) is not reused
         raise
-    job.move_to("unpacking", target_user_label=user_label(creds.user))
+    try:
+        job.move_to("unpacking", target_user_label=user_label(creds.user))
+    except InvalidTransition:
+        discard_login()  # another submit won, or the job was cancelled
+        raise WrongState("the job is no longer waiting for a target login") from None
+    shutil.rmtree(target_dir, ignore_errors=True)  # left by an earlier attempt
+    login_dir.rename(target_dir)
     audit.record("target_login", actor=actor, job=job)
     job.rq_job_id = queue.enqueue("jobs.tasks.run_unpack", job.pk)
     job.save(update_fields=["rq_job_id"])
@@ -138,14 +152,23 @@ def retry_unpack(job: TransferJob, actor) -> None:
     _require(job, "failed")
     if job.pack_finished_at is None:
         raise WrongState("the pack did not finish; submit the transfer again")
-    if not job.archive_path.exists():
-        raise ArchiveMissing("the archive is gone; submit the transfer again")
-    job.move_to(
-        "awaiting_target_login",
-        error_message="",
-        unpack_started_at=None,
-        unpack_finished_at=None,
-    )
+    gone = ArchiveMissing("the archive is gone; submit the transfer again")
+    if job.archive_deleted_at is not None or not job.archive_path.exists():
+        raise gone
+    try:
+        job.move_to(
+            "awaiting_target_login",
+            # Retention cleanup claims the archive the same way: first one wins.
+            expect={"archive_deleted_at__isnull": True},
+            error_message="",
+            unpack_started_at=None,
+            unpack_finished_at=None,
+        )
+    except InvalidTransition:
+        job.refresh_from_db(fields=["status", "archive_deleted_at"])
+        if job.archive_deleted_at is not None:
+            raise gone from None
+        raise WrongState(f"the job is {job.status}, not failed") from None
     job.log(
         "Retrying unpack with the existing archive. Objects created by the "
         "failed attempt are not removed."

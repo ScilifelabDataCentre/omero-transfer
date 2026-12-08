@@ -194,6 +194,36 @@ def test_reconcile_leaves_running_job_alone(job, rq_state):
     assert reload(job).status == "packing"
 
 
+def test_reconcile_spares_job_that_starts_meanwhile(queued, monkeypatch, enqueued):
+    TransferJob.objects.filter(pk=queued.pk).update(rq_job_id="rq-1")
+
+    def sampled_just_before_the_worker_took_it():
+        TransferJob.objects.filter(pk=queued.pk).update(status="packing")
+        return set()
+
+    monkeypatch.setattr(
+        "jobs.queue.running_job_ids", sampled_just_before_the_worker_took_it
+    )
+    monkeypatch.setattr("jobs.queue.job_pending", lambda i: True)
+
+    maintenance.reconcile_with_queue()
+
+    assert reload(queued).status == "packing"
+    assert queued.workdir.exists()
+
+
+def test_purge_skips_job_retried_meanwhile(job):
+    old = timezone.now() - timedelta(days=30)
+    failed = with_archive(job, "failed", finished_at=old, pack_finished_at=old)
+    TransferJob.objects.filter(pk=job.pk).update(status="awaiting_target_login")
+
+    assert not maintenance._claim_archive(failed, "failed", timezone.now())
+
+    job = reload(job)
+    assert job.archive_deleted_at is None
+    assert job.archive_path.exists()
+
+
 def test_reconcile_requeues_lost_waiting_job(job, rq_state, enqueued):
     TransferJob.objects.filter(pk=job.pk).update(rq_job_id="lost")
 

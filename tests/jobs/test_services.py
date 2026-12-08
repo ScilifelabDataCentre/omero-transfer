@@ -1,4 +1,7 @@
+from pathlib import Path
+
 import pytest
+from django.utils import timezone
 
 from jobs import services
 from jobs.models import AuditEvent, TransferJob
@@ -74,7 +77,11 @@ def test_target_login_moves_to_unpacking(job, user, omero, enqueued):
     job.refresh_from_db()
     assert job.status == "unpacking"
     assert job.target_user_label == "bob"
-    assert omero.calls[0][0] == str(job.session_dir("target"))
+    login_dir = Path(omero.calls[0][0])
+    assert login_dir.parent == job.session_dir("target").parent
+    assert login_dir.name.startswith("target-login-")
+    assert job.session_dir("target").is_dir()
+    assert not login_dir.exists()  # renamed into place
     assert enqueued == [("jobs.tasks.run_unpack", job.pk)]
     assert AuditEvent.objects.get().action == "target_login"
 
@@ -220,7 +227,50 @@ def test_failed_target_login_leaves_no_session(job, user, omero, enqueued):
 
     assert "logout" in omero.commands()
     assert not job.session_dir("target").exists()
+    assert list(job.session_dir("target").parent.glob("target-login-*")) == []
     assert job.archive_path.exists()
+
+
+def test_failed_target_login_keeps_other_session(job, user, omero, enqueued):
+    at_awaiting_target_login(job)
+    other = job.session_dir("target")
+    other.mkdir(parents=True)
+    (other / "session").write_text("another request's login")
+    omero.bad_groups["dst-lab"] = "omero.SecurityViolation: not a member"
+
+    with pytest.raises(NotGroupMember):
+        services.provide_target_login(job, user, Credentials("bob", PASSWORD))
+
+    assert (other / "session").exists()
+
+
+def test_second_target_login_loses_and_keeps_winner_session(job, user, omero, enqueued):
+    at_awaiting_target_login(job)
+    first = TransferJob.objects.get(pk=job.pk)
+    second = TransferJob.objects.get(pk=job.pk)  # loaded before the first won
+
+    services.provide_target_login(first, user, Credentials("bob", PASSWORD))
+    (job.session_dir("target") / "session").write_text("the winner's login")
+    with pytest.raises(services.WrongState):
+        services.provide_target_login(second, user, Credentials("bob", PASSWORD))
+
+    assert (job.session_dir("target") / "session").exists()
+    assert list(job.session_dir("target").parent.glob("target-login-*")) == []
+    assert enqueued == [("jobs.tasks.run_unpack", job.pk)]
+
+
+def test_retry_refuses_archive_already_claimed(job, user):
+    at_awaiting_target_login(job)
+    job.move_to("unpacking", unpack_started_at=timezone.now())
+    job.move_to("failed", pack_finished_at=timezone.now())
+    # purge_expired has claimed it and is about to delete the folder.
+    TransferJob.objects.filter(pk=job.pk).update(archive_deleted_at=timezone.now())
+
+    with pytest.raises(ArchiveMissing):
+        services.retry_unpack(job, user)
+
+    job.refresh_from_db()
+    assert job.status == "failed"
 
 
 def test_logout_sessions_skips_token_side(job, omero):
