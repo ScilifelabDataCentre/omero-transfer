@@ -1,3 +1,5 @@
+import itertools
+
 import pytest
 from django.contrib.auth import get_user_model
 
@@ -49,12 +51,22 @@ def omero(monkeypatch):
 
 
 @pytest.fixture
-def enqueued(monkeypatch):
-    calls = []
+def rq_ids_at_enqueue():
+    """(job pk, rq id queued with, rq id saved on the job at that moment)."""
+    return []
 
-    def enqueue(func, *args):
+
+@pytest.fixture
+def enqueued(monkeypatch, rq_ids_at_enqueue):
+    calls = []
+    ids = (f"rq-{n}" for n in itertools.count(1))
+    monkeypatch.setattr("jobs.queue.new_job_id", lambda: next(ids))
+
+    def enqueue(func, *args, job_id):
         calls.append((func, *args))
-        return f"rq-{len(calls)}"
+        saved = TransferJob.objects.get(pk=args[0]).rq_job_id
+        rq_ids_at_enqueue.append((args[0], job_id, saved))
+        return job_id
 
     monkeypatch.setattr("jobs.queue.enqueue", enqueue)
     return calls

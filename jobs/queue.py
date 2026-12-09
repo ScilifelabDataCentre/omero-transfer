@@ -4,6 +4,8 @@ Functions are given as dotted paths ("jobs.tasks.run_pack"), which rq
 imports in the worker. RQ's default timeout is 180 s; a pack can take hours.
 """
 
+import uuid
+
 import django_rq
 from django.conf import settings
 from rq import Worker
@@ -13,9 +15,19 @@ from rq.job import Job
 QUEUE = "transfers"
 
 
-def enqueue(func, *args) -> str:
+def new_job_id() -> str:
+    """An rq job id, made before queueing so the job row holds it first."""
+    return uuid.uuid4().hex
+
+
+def enqueue(func, *args, job_id: str) -> str:
+    """Queue under ``job_id``, which the caller has already saved on the job.
+
+    Saving it first closes the gap in which a worker could start a job whose
+    row still has no (or an old) rq id, and reconcile would fail it.
+    """
     job = django_rq.get_queue(QUEUE).enqueue(
-        func, *args, job_timeout=settings.TRANSFER_JOB_TIMEOUT_SECONDS
+        func, *args, job_timeout=settings.TRANSFER_JOB_TIMEOUT_SECONDS, job_id=job_id
     )
     return job.id
 

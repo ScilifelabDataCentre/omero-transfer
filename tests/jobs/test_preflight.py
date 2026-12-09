@@ -177,6 +177,17 @@ def test_token_used_as_user_and_password():
     assert credentials("password", "alice", "pw", "") == Credentials("alice", "pw")
 
 
+def test_repr_never_shows_a_token_or_password():
+    token = credentials("token", "", "", TOKEN)
+    pw = credentials("password", "alice", "pw-secret", "")
+
+    assert TOKEN not in repr(token)
+    assert TOKEN not in repr((token, pw))  # e.g. the `sides` local
+    assert "(session token)" in repr(token)
+    assert "alice" in repr(pw)
+    assert "pw-secret" not in repr(pw)
+
+
 def test_error_message_is_masked_first_line():
     error = pf.GroupSwitchFailed(
         f"could not switch to group 'x' on h:\nUsing session {TOKEN}", where="h"
@@ -221,6 +232,36 @@ def test_space_counts_archives_waiting_to_unpack(
     TransferJob.objects.filter(pk=job.pk).update(
         status="awaiting_target_login", archive_size_bytes=4500
     )  # unpack extracts the zip next to it: 4500 more
+
+    with pytest.raises(PreflightFailed):
+        run(spec)
+
+
+def test_space_reserves_uncompressed_size_for_unpack(
+    spec, omero, reachable, job, monkeypatch
+):
+    monkeypatch.setattr(
+        pf.shutil, "disk_usage", lambda p: type("U", (), {"free": 10_000})
+    )
+    omero.usage = CommandResult(0, "1000\n")  # needs 3000
+    TransferJob.objects.filter(pk=job.pk).update(
+        status="awaiting_target_login", archive_size_bytes=1000, estimated_bytes=8000
+    )  # a 1000-byte zip of 8000 bytes of files: unpack writes ~8000
+
+    with pytest.raises(PreflightFailed):
+        run(spec)
+
+
+def test_space_falls_back_to_archive_size_without_estimate(
+    spec, omero, reachable, job, monkeypatch
+):
+    monkeypatch.setattr(
+        pf.shutil, "disk_usage", lambda p: type("U", (), {"free": 10_000})
+    )
+    omero.usage = CommandResult(0, "1000\n")  # needs 3000
+    TransferJob.objects.filter(pk=job.pk).update(
+        status="awaiting_target_login", archive_size_bytes=8000, estimated_bytes=None
+    )
 
     with pytest.raises(PreflightFailed):
         run(spec)

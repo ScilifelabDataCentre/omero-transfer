@@ -14,6 +14,7 @@ from typing import Literal
 
 from django.conf import settings
 from django.db.models import Sum
+from django.db.models.functions import Coalesce, Greatest
 from django.views.decorators.debug import sensitive_variables
 
 from jobs.models import TransferJob
@@ -35,11 +36,17 @@ Kind = Literal["password", "token"]
 _GROUP_ERRORS = (GroupNotFound, NotGroupMember, GroupMismatch, GroupSwitchFailed)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class Credentials:
     user: str
     password: str = field(repr=False)
     kind: Kind = "password"
+
+    def __repr__(self) -> str:
+        # Error reports print locals with repr(); for a token login the
+        # user is the token itself.
+        user = "(session token)" if self.kind == "token" else self.user
+        return f"Credentials(user={user!r}, kind={self.kind!r})"
 
 
 def credentials(kind: Kind, user: str, password: str, token: str) -> Credentials:
@@ -150,8 +157,9 @@ def _reserved_bytes() -> int:
     """Space other jobs will still take on the archive volume.
 
     Not yet packed: ~3x the estimate (a layout repair holds the zip, its
-    files and the new zip). Packed but not
-    yet unpacked: unpack extracts the zip next to it, ~1x the archive more.
+    files and the new zip). Packed but not yet unpacked: unpack extracts the
+    zip next to it; reserve the larger of the source estimate and the zip,
+    since a zip can be much smaller than its files.
     """
     jobs = TransferJob.objects
     to_pack = jobs.filter(status__in=("queued", "packing")).aggregate(
@@ -160,7 +168,11 @@ def _reserved_bytes() -> int:
     to_unpack = jobs.filter(
         status__in=("awaiting_target_login", "unpacking"),
         unpack_finished_at__isnull=True,
-    ).aggregate(total=Sum("archive_size_bytes"))["total"]
+    ).aggregate(
+        total=Sum(
+            Greatest(Coalesce("estimated_bytes", 0), Coalesce("archive_size_bytes", 0))
+        )
+    )["total"]
     return 3 * (to_pack or 0) + (to_unpack or 0)
 
 

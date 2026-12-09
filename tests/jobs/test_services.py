@@ -54,6 +54,26 @@ def test_submit_moves_session_into_job(user, spec, omero, enqueued, archive_root
     assert job.workdir.stat().st_mode & 0o777 == 0o700
 
 
+def test_submit_saves_rq_id_before_queueing(
+    user, spec, omero, enqueued, rq_ids_at_enqueue
+):
+    job = submit(user, spec)
+
+    assert rq_ids_at_enqueue == [(job.pk, "rq-1", "rq-1")]
+
+
+def test_target_login_saves_rq_id_before_queueing(
+    job, user, omero, enqueued, rq_ids_at_enqueue
+):
+    at_awaiting_target_login(job)
+    TransferJob.objects.filter(pk=job.pk).update(rq_job_id="pack-rq")
+    job.refresh_from_db()
+
+    services.provide_target_login(job, user, Credentials("bob", PASSWORD))
+
+    assert rq_ids_at_enqueue == [(job.pk, "rq-1", "rq-1")]
+
+
 def test_submit_rejects_bad_object(user, spec, enqueued):
     bad = JobSpec(**{**spec.__dict__, "object_spec": "Dataset 1"})
 

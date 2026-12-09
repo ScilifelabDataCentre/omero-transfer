@@ -231,6 +231,30 @@ def test_logout_runs_when_streamer_raises(queued, omero):
     assert job.error_message == "pack stopped unexpectedly; see the log"
 
 
+def test_stale_rq_job_does_not_start_unpack(unpacking, omero, monkeypatch):
+    # The session was lost while rq job "rq-old" waited in the queue; the user
+    # logged in again and "rq-new" was queued. "rq-old" must not run it.
+    TransferJob.objects.filter(pk=unpacking.pk).update(rq_job_id="rq-new")
+    monkeypatch.setattr(tasks, "_current_rq_id", lambda: "rq-old")
+
+    tasks.run_unpack(unpacking.pk)
+
+    job = reload(unpacking)
+    assert job.status == "unpacking"
+    assert job.unpack_started_at is None
+    assert omero.commands() == []
+
+
+def test_stale_rq_job_does_not_start_pack(queued, omero, monkeypatch):
+    TransferJob.objects.filter(pk=queued.pk).update(rq_job_id="rq-new")
+    monkeypatch.setattr(tasks, "_current_rq_id", lambda: "rq-old")
+
+    tasks.run_pack(queued.pk)
+
+    assert reload(queued).status == "queued"
+    assert omero.commands() == []
+
+
 def test_unpack_success_sets_container(unpacking, omero, monkeypatch):
     found = {}
 

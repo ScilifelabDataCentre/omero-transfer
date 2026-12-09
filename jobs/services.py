@@ -62,6 +62,7 @@ def submit_job(
         object_spec=object_spec,
         merge=spec.merge,
         estimated_bytes=spec.estimated_bytes,
+        rq_job_id=queue.new_job_id(),  # saved before the job is queued
     )
     job.workdir.mkdir(mode=0o700, parents=True)
     job.workdir.chmod(0o700)  # mkdir's mode is reduced by the umask
@@ -69,8 +70,7 @@ def submit_job(
     Path(source_session).rename(job.session_dir("source"))
     job.log_many(list(notes))
     audit.record("job_submitted", actor=owner, job=job, object=object_spec)
-    job.rq_job_id = queue.enqueue("jobs.tasks.run_pack", job.pk)
-    job.save(update_fields=["rq_job_id"])
+    queue.enqueue("jobs.tasks.run_pack", job.pk, job_id=job.rq_job_id)
     return job
 
 
@@ -99,7 +99,11 @@ def provide_target_login(job: TransferJob, actor, creds) -> None:
         discard_login()  # a half-done login (e.g. wrong group) is not reused
         raise
     try:
-        job.move_to("unpacking", target_user_label=user_label(creds.user))
+        job.move_to(
+            "unpacking",
+            target_user_label=user_label(creds.user),
+            rq_job_id=queue.new_job_id(),  # not the pack's; saved before queueing
+        )
     except InvalidTransition:
         discard_login()  # another submit won, or the job was cancelled
         raise WrongState("the job is no longer waiting for a target login") from None
@@ -111,8 +115,7 @@ def provide_target_login(job: TransferJob, actor, creds) -> None:
         discard_login()
         raise WrongState("the job was cancelled") from None
     audit.record("target_login", actor=actor, job=job)
-    job.rq_job_id = queue.enqueue("jobs.tasks.run_unpack", job.pk)
-    job.save(update_fields=["rq_job_id"])
+    queue.enqueue("jobs.tasks.run_unpack", job.pk, job_id=job.rq_job_id)
 
 
 def cancel_job(job: TransferJob, actor) -> None:

@@ -81,8 +81,9 @@ def reconcile_with_queue(lost: set[int]) -> None:
                 if job.status == "queued"
                 else "jobs.tasks.run_unpack"
             )
-            job.rq_job_id = queue.enqueue(task, job.pk)
-            job.save(update_fields=["rq_job_id"])
+            job.rq_job_id = queue.new_job_id()
+            job.save(update_fields=["rq_job_id"])  # before queueing, see enqueue
+            queue.enqueue(task, job.pk, job_id=job.rq_job_id)
             still_lost.discard(job.pk)
     lost.clear()
     lost.update(still_lost)

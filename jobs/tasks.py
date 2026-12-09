@@ -12,6 +12,7 @@ import time
 
 from django.conf import settings
 from django.utils import timezone
+from rq import get_current_job
 
 from jobs import audit
 from jobs.models import InvalidTransition, TransferJob
@@ -25,9 +26,31 @@ FLUSH_LINES = 100
 CANCEL_CHECK_SECONDS = 2
 
 
+def _current_rq_id() -> str | None:
+    """The id of the rq job running this task; None when called directly."""
+    current = get_current_job()
+    return current.id if current else None
+
+
+def _mine() -> dict:
+    """Claim condition: the job is still queued under this rq job's id.
+
+    A job sent back to the target login keeps its old rq job in the queue;
+    after a new login it is queued again under a new id, and only that one
+    may run it, or reconcile would fail the live transfer.
+    """
+    rq_id = _current_rq_id()
+    return {} if rq_id is None else {"rq_job_id": rq_id}
+
+
+def _is_stale(job: TransferJob) -> bool:
+    rq_id = _current_rq_id()
+    return rq_id is not None and rq_id != job.rq_job_id
+
+
 def run_pack(job_id: int) -> None:
     job = TransferJob.objects.select_related("source").get(pk=job_id)
-    if job.status != "queued":
+    if job.status != "queued" or _is_stale(job):
         return
     root = settings.TRANSFER_ARCHIVE_ROOT
     if job.estimated_bytes and shutil.disk_usage(root).free < job.estimated_bytes:
@@ -42,7 +65,7 @@ def run_pack(job_id: int) -> None:
         return
 
     try:
-        job.move_to("packing", pack_started_at=timezone.now())
+        job.move_to("packing", expect=_mine(), pack_started_at=timezone.now())
     except InvalidTransition:
         return  # cancelled meanwhile, or another worker took it
     result = _stream(job, cli, "pack", lambda hooks: cli.pack(
@@ -92,6 +115,8 @@ def run_unpack(job_id: int) -> None:
     job = TransferJob.objects.select_related("target").get(pk=job_id)
     if job.status != "unpacking" or job.unpack_started_at is not None:
         return
+    if _is_stale(job):
+        return
     if not job.archive_path.exists():
         _fail(job, "the archive is gone; submit the transfer again")
         return
@@ -105,7 +130,7 @@ def run_unpack(job_id: int) -> None:
         return
 
     started = TransferJob.objects.filter(
-        pk=job.pk, status="unpacking", unpack_started_at__isnull=True
+        pk=job.pk, status="unpacking", unpack_started_at__isnull=True, **_mine()
     ).update(unpack_started_at=timezone.now())
     if not started:
         if not job.keeps_session_open("target"):

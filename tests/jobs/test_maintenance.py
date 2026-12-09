@@ -236,6 +236,18 @@ def test_reconcile_requeues_lost_waiting_job(job, rq_state, enqueued):
     assert lost == set()
 
 
+def test_reconcile_saves_rq_id_before_requeueing(
+    job, rq_state, enqueued, rq_ids_at_enqueue
+):
+    TransferJob.objects.filter(pk=job.pk).update(rq_job_id="lost")
+    lost = set()
+
+    maintenance.reconcile_with_queue(lost)
+    maintenance.reconcile_with_queue(lost)
+
+    assert rq_ids_at_enqueue == [(job.pk, "rq-1", "rq-1")]
+
+
 def test_reconcile_waits_one_round_before_requeueing(job, rq_state, enqueued):
     # submit_job and provide_target_login make a job wait a moment before its
     # session and rq id are in place; one round apart is far longer than that.
