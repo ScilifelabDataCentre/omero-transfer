@@ -107,6 +107,8 @@ All settings come from environment variables.
 | `TRANSFER_KEEPALIVE_SECONDS` | `120` | How often waiting OMERO sessions are touched. Keep twice this under the OMERO idle timeout (600 s by default). |
 | `TRANSFER_PREFLIGHT_SECONDS` | `40` | Time allowed for the checks run when a transfer is submitted. Keep this plus 10 s under the proxy's read timeout. |
 | `WEB_CONCURRENCY` | `3` | Number of gunicorn processes, each with 4 threads. |
+| `OMERO_SITE_URL` | `https://omero.scilifelab.se/` | "About SciLifeLab OMERO" link in the page footer. |
+| `OMERO_DOCS_URL` | `https://omero.scilifelab.se/docs/` | "Documentation" link in the page footer. |
 
 ## Before running it anywhere but your own computer
 

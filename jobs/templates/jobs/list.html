@@ -1,13 +1,14 @@
 {% extends "base.html" %}
-{% block title %}Transfers · OMERO transfer{% endblock %}
+{% block title %}Transfers{% endblock %}
 {% block content %}
-<div class="actions" style="justify-content: space-between">
+<div class="page-title">
   <h1>Transfers</h1>
   <a class="button primary" href="{% url 'new_transfer' %}">New transfer</a>
 </div>
 
 {% if not ongoing and not finished %}
   <div class="card empty">
+    <div class="empty-mark" aria-hidden="true">→</div>
     <p>You have no transfers yet.</p>
     <a class="button primary" href="{% url 'new_transfer' %}">Start a new transfer</a>
   </div>

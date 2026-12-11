@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}New transfer · OMERO transfer{% endblock %}
+{% block title %}New transfer{% endblock %}
 {% block content %}
 <h1>New transfer</h1>
-<p>Copy images, datasets or projects from another OMERO server into the National OMERO Resource (NOR).</p>
-<ol class="steps">
+<p>Copy images, datasets or projects from another OMERO server into SciLifeLab OMERO.</p>
+<ol class="flow">
   <li>Fill in the form.</li>
   <li>Wait. When we ask, paste a new session token for the target server.</li>
   <li>Check your data in OMERO.web, then click Confirm.</li>
@@ -22,14 +22,14 @@
   {{ form.non_field_errors }}
   {{ form.submission_id.errors }}
   <div class="form-grid">
-    <fieldset><legend>From (source)</legend>
+    <fieldset class="panel"><legend>From (source)</legend>
       {% for field in form.source_fields %}{% include "field.html" %}{% endfor %}
     </fieldset>
-    <fieldset><legend>To (target)</legend>
+    <fieldset class="panel"><legend>To (target)</legend>
       {% for field in form.target_fields %}{% include "field.html" %}{% endfor %}
     </fieldset>
   </div>
-  <fieldset><legend>What</legend>
+  <fieldset class="panel"><legend>What</legend>
     {% with field=form.object_spec %}{% include "field.html" %}{% endwith %}
     {% with field=form.merge %}{% include "field.html" %}{% endwith %}
   </fieldset>

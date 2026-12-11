@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Transfer #{{ job.pk }} · OMERO transfer{% endblock %}
+{% block title %}Transfer #{{ job.pk }}{% endblock %}
 {% block content %}
 <a class="back" href="{% url 'job_list' %}">← Back to transfers</a>
 
@@ -19,7 +19,7 @@
 </div>
 
 {% if job.status == "awaiting_target_login" %}
-  <div class="card">
+  <div class="card action">
     <h2>Waiting for you to log in to the target</h2>
     <p>The archive is ready{% if archive_size %} ({{ archive_size }}){% endif %}.
       Paste a new session token for {{ job.target }} to unpack it into group {{ job.target_group }}.</p>
@@ -34,7 +34,7 @@
 {% endif %}
 
 {% if job.status == "awaiting_verification" %}
-  <div class="card">
+  <div class="card action">
     <h2>Check the result</h2>
     {% if job.new_container_url %}
       <p><a href="{{ job.new_container_url }}" target="_blank" rel="noopener">Open the new
@@ -81,7 +81,7 @@
 
 <details>
   <summary>Timeline</summary>
-  <table>
+  <table class="timeline">
     <tr><th>Created</th><td>{{ job.created_at|date:"Y-m-d H:i:s" }}</td></tr>
     <tr><th>Pack started</th><td>{{ job.pack_started_at|date:"Y-m-d H:i:s"|default:"–" }}</td></tr>
     <tr><th>Pack finished</th><td>{{ job.pack_finished_at|date:"Y-m-d H:i:s"|default:"–" }}{% if archive_size %} ({{ archive_size }}){% endif %}</td></tr>

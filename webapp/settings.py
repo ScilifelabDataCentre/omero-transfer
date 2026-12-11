@@ -117,6 +117,10 @@ LOGOUT_REDIRECT_URL = "login"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Footer links to the SciLifeLab OMERO landing page and its documentation.
+OMERO_SITE_URL = os.environ.get("OMERO_SITE_URL", "https://omero.scilifelab.se/")
+OMERO_DOCS_URL = os.environ.get("OMERO_DOCS_URL", "https://omero.scilifelab.se/docs/")
+
 # Transfers
 TRANSFER_ARCHIVE_ROOT = Path(os.environ.get("TRANSFER_ARCHIVE_ROOT", "/archives"))
 TRANSFER_JOB_TIMEOUT_SECONDS = int(

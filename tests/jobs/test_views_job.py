@@ -226,9 +226,10 @@ def test_new_transfer_tab_explains_the_tool(logged_in):
     content = logged_in.get("/jobs/new").content.decode()
 
     assert (
-        "Copy images, datasets or projects from another OMERO server into the "
-        "National OMERO Resource (NOR)." in content
+        "Copy images, datasets or projects from another OMERO server into "
+        "SciLifeLab OMERO." in content
     )
+    assert '<ol class="flow">' in content
     assert "paste a new session token for the target server" in content
     assert "you log in with a session token, not a password" in content
     assert "<details>" in content and "Before you start" in content
@@ -315,6 +316,25 @@ def test_no_tabs_when_logged_out(client, db):
     content = client.get("/accounts/login/").content.decode()
 
     assert 'class="tabs"' not in content
+    assert "Log in to SciLifeLab OMERO data transfer" in content
+
+
+@pytest.mark.parametrize("path", ["/", "/jobs/new", "/jobs/{pk}"])
+def test_pages_carry_the_scilifelab_omero_identity(logged_in, job, settings, path):
+    settings.OMERO_SITE_URL = "https://omero.example.org/"
+    settings.OMERO_DOCS_URL = "https://omero.example.org/docs/"
+
+    content = logged_in.get(path.format(pk=job.pk)).content.decode()
+
+    assert '<link rel="stylesheet" href="/static/jobs/app.css">' in content
+    assert 'href="/static/jobs/img/favicon-32x32.png"' in content
+    assert (
+        '<img src="/static/jobs/img/scilifelab_omero_logo.svg" alt="SciLifeLab OMERO"'
+        in content
+    )
+    assert "· SciLifeLab OMERO</title>" in content
+    assert '<a href="https://omero.example.org/">About SciLifeLab OMERO</a>' in content
+    assert '<a href="https://omero.example.org/docs/">Documentation</a>' in content
 
 
 def test_status_endpoint_lists_own_ongoing_jobs(logged_in, job, source, target):
