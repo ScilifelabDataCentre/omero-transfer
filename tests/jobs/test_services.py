@@ -9,6 +9,7 @@ from jobs.models import AuditEvent, TransferJob
 from jobs.preflight import Credentials
 from jobs.services import AlreadySubmitted, ArchiveMissing, JobSpec
 from omero_transfer.errors import NotGroupMember
+from omero_transfer.secrets import TOKEN_LABEL
 
 PASSWORD = "s3cret-pw"
 
@@ -55,6 +56,82 @@ def test_submit_moves_session_into_job(user, spec, omero, enqueued, archive_root
     assert job.rq_job_id == "rq-1"
     assert AuditEvent.objects.get().action == "job_submitted"
     assert job.workdir.stat().st_mode & 0o777 == 0o700
+
+
+def test_submit_keeps_the_target_login_from_the_form(
+    user, spec, omero, enqueued, archive_root
+):
+    target_session = archive_root / "preflight-target"
+    target_session.mkdir()
+    (target_session / "session-file").write_text("target-key")
+    session = archive_root / "preflight-source"
+    session.mkdir()
+
+    job = services.submit_job(
+        user,
+        spec,
+        "alice",
+        session,
+        target_session=target_session,
+        target_user_label=TOKEN_LABEL,
+    )
+
+    assert (job.session_dir("target") / "session-file").read_text() == "target-key"
+    assert not target_session.exists()
+    job.refresh_from_db()
+    assert job.keeps_session_open("target")  # never logged out by the app
+
+
+def kept_login(job):
+    at_awaiting_target_login(job)
+    job.session_dir("target").mkdir(parents=True)
+    TransferJob.objects.filter(pk=job.pk).update(target_user_label=TOKEN_LABEL)
+    job.refresh_from_db()
+    return job
+
+
+def test_unpack_starts_with_the_kept_login(job, enqueued, rq_ids_at_enqueue):
+    kept_login(job)
+
+    assert services.unpack_with_kept_login(job) is True
+
+    job.refresh_from_db()
+    assert job.status == "unpacking"
+    assert enqueued == [("jobs.tasks.run_unpack", job.pk)]
+    assert rq_ids_at_enqueue == [(job.pk, "rq-1", "rq-1")]
+    event = AuditEvent.objects.get()
+    assert (event.action, event.actor, event.detail) == (
+        "target_login",
+        None,
+        {"reused": "True"},
+    )
+    assert "from the form" in job.lines.last().text
+
+
+def test_no_kept_login_leaves_the_job_waiting(job, enqueued):
+    at_awaiting_target_login(job)
+
+    assert services.unpack_with_kept_login(job) is False
+
+    job.refresh_from_db()
+    assert job.status == "awaiting_target_login"
+    assert enqueued == []
+
+
+def test_kept_login_not_used_after_a_cancel(job, enqueued):
+    kept_login(job)
+    TransferJob.objects.filter(pk=job.pk).update(status="cancelled")
+
+    assert services.unpack_with_kept_login(job) is False
+    assert enqueued == []
+
+
+def test_kept_token_login_is_never_logged_out(job, omero):
+    kept_login(job)
+
+    services.logout_sessions(job)
+
+    assert "logout" not in omero.commands()
 
 
 def test_submit_saves_rq_id_before_queueing(

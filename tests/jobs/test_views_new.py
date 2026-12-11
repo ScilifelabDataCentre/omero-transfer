@@ -130,10 +130,12 @@ def test_valid_submit_redirects_to_job(logged_in, form_data, monkeypatch, tmp_pa
 
     def ok(spec, source, target):
         seen.update(spec=spec, source=source, target=target)
-        return Checked(tmp_path, 1000, ["careful"], ["estimated: 1000 B"])
+        return Checked(
+            tmp_path / "s", tmp_path / "t", 1000, ["careful"], ["estimated: 1000 B"]
+        )
 
-    def submit(owner, spec, label, session, *, notes, submission_id):
-        seen.update(label=label, session=session, notes=notes)
+    def submit(owner, spec, label, session, *, notes, submission_id, **target):
+        seen.update(label=label, session=session, notes=notes, **target)
         seen.update(submission_id=submission_id)
         return TransferJob.objects.create(
             owner=owner, source=spec.source, target=spec.target,
@@ -153,6 +155,10 @@ def test_valid_submit_redirects_to_job(logged_in, form_data, monkeypatch, tmp_pa
     assert seen["target"].user == TOKEN and seen["target"].password == TOKEN
     assert seen["spec"].merge is True and seen["spec"].estimated_bytes is None
     assert seen["label"] == "alice"
+    assert seen["session"] == tmp_path / "s"
+    # The target login from the form is kept for the unpack, as a token login.
+    assert seen["target_session"] == tmp_path / "t"
+    assert seen["target_user_label"] == "(session token)"
     assert seen["notes"] == ["estimated: 1000 B"]
     assert str(seen["submission_id"]) == SUBMISSION
 
@@ -160,9 +166,11 @@ def test_valid_submit_redirects_to_job(logged_in, form_data, monkeypatch, tmp_pa
 def test_token_label_is_hidden(logged_in, form_data, monkeypatch, tmp_path):
     form_data.update(source_auth="token", source_token=TOKEN)
     labels = []
-    monkeypatch.setattr(views, "preflight", lambda *a: Checked(tmp_path, 1, [], []))
+    monkeypatch.setattr(
+        views, "preflight", lambda *a: Checked(tmp_path, tmp_path, 1, [], [])
+    )
 
-    def submit(owner, spec, label, session, *, notes, submission_id):
+    def submit(owner, spec, label, session, *, notes, submission_id, **target):
         labels.append(label)
         raise RuntimeError("stop here")
 
@@ -263,12 +271,14 @@ def _lost_to(job):
     return submit
 
 
-def test_parallel_post_discards_its_login(
+def test_parallel_post_discards_its_logins(
     logged_in, form_data, job, monkeypatch, tmp_path
 ):
     session = tmp_path / "preflight-late"
-    session.mkdir()
-    monkeypatch.setattr(views, "preflight", lambda *a: Checked(session, 1, [], []))
+    target_session = tmp_path / "preflight-late-target"
+    monkeypatch.setattr(
+        views, "preflight", lambda *a: Checked(session, target_session, 1, [], [])
+    )
     discarded = []
     monkeypatch.setattr(views, "submit_job", _lost_to(job))
     monkeypatch.setattr(
@@ -279,7 +289,7 @@ def test_parallel_post_discards_its_login(
 
     assert response.status_code == 302
     assert response["Location"] == f"/jobs/{job.pk}"
-    assert discarded == [session]
+    assert discarded == [session, target_session]
 
 
 def test_someone_elses_submission_id_is_not_followed(
@@ -290,7 +300,9 @@ def test_someone_elses_submission_id_is_not_followed(
     other = get_user_model().objects.create_user("mallory", password="x")
     client.force_login(other)
     TransferJob.objects.filter(pk=job.pk).update(submission_id=SUBMISSION)
-    monkeypatch.setattr(views, "preflight", lambda *a: Checked(tmp_path, 1, [], []))
+    monkeypatch.setattr(
+        views, "preflight", lambda *a: Checked(tmp_path, tmp_path, 1, [], [])
+    )
     monkeypatch.setattr(views, "submit_job", _lost_to(job))
     monkeypatch.setattr(views, "discard_login", lambda cli, creds: None)
 

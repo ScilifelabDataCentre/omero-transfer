@@ -1,9 +1,9 @@
 """The checks run when a user submits a transfer (Jira user flow, step 3).
 
 Each failure is keyed by the form field it belongs to, so the page can show
-it next to that field. Passwords are only ever arguments here: the source
-session that the checks create is handed to ``submit_job``, the target one
-is logged out (the target is logged in again before unpack).
+it next to that field. Passwords are only ever arguments here: both sessions
+that the checks create are handed to ``submit_job``. The target one is a
+token login; the unpack reuses it if it is still open after the pack.
 """
 
 import shutil
@@ -66,6 +66,7 @@ class PreflightFailed(Exception):
 @dataclass(frozen=True)
 class Checked:
     source_session: Path
+    target_session: Path
     estimated_bytes: int
     warnings: list[str]
     notes: list[str]
@@ -166,10 +167,16 @@ def preflight(spec, source: Credentials, target: Credentials) -> Checked:
             *warnings,
         ]
         passed = True
-        return Checked(clis["source"].session_dir, estimate, warnings, notes)
+        return Checked(
+            clis["source"].session_dir,
+            clis["target"].session_dir,
+            estimate,
+            warnings,
+            notes,
+        )
     finally:
-        discard_login(clis["target"], target)
         if not passed:
+            discard_login(clis["target"], target)
             discard_login(clis["source"], source)
 
 
@@ -199,7 +206,7 @@ def _reserved_bytes() -> int:
 def discard_login(cli, creds: Credentials) -> None:
     """Log out (unless it is a token login) and delete the session dir."""
     # Logging out a token login would also end the user's OMERO.web session,
-    # which they need again (the same token is entered before unpack).
+    # and every job that uses the same token.
     if creds.kind != "token":
         cli.logout()
     shutil.rmtree(cli.session_dir, ignore_errors=True)

@@ -8,6 +8,7 @@ put back. Archives nobody comes back for are deleted after the retention
 period.
 """
 
+import shutil
 from datetime import datetime, timedelta
 
 from django.conf import settings
@@ -19,14 +20,14 @@ from jobs.services import delete_workdir, logout_sessions
 from omero_transfer.hosts import host_only
 
 
-def keepalive_sessions(strikes: dict[int, int]) -> int:
+def keepalive_sessions(strikes: dict[int | tuple[int, str], int]) -> int:
     """Touch every waiting session; returns how many are alive.
 
     ``strikes`` counts consecutive failed touches per job and is kept by the
     caller between runs: one failure may be a network blip, two in a row
     (one interval apart) mean the session is gone.
     """
-    kept = 0
+    kept = _keep_form_target_logins(strikes)
     for job in _waiting_jobs():
         side, server = (
             ("source", job.source) if job.status == "queued" else ("target", job.target)
@@ -43,6 +44,35 @@ def keepalive_sessions(strikes: dict[int, int]) -> int:
             _session_lost(job, server)
         except InvalidTransition:
             pass  # the worker picked it up meanwhile
+    return kept
+
+
+def _keep_form_target_logins(strikes: dict[int | tuple[int, str], int]) -> int:
+    """Touch the target login kept from the form until the pack is done.
+
+    A lost one is only dropped: the job goes on, and the user is asked to log
+    in to the target after the pack, as without it.
+    """
+    kept = 0
+    jobs = TransferJob.objects.select_related("target")
+    for job in jobs.filter(status__in=("queued", "packing")):
+        session_dir = job.session_dir("target")
+        if not session_dir.exists():
+            continue
+        key = (job.pk, "target")
+        if job.target.cli(session_dir).is_alive():
+            strikes.pop(key, None)
+            kept += 1
+            continue
+        strikes[key] = strikes.get(key, 0) + 1
+        if strikes[key] < 2:
+            continue
+        strikes.pop(key)
+        shutil.rmtree(session_dir, ignore_errors=True)
+        job.log(
+            f"the login to {host_only(job.target.host)} from the form expired; "
+            "log in to the target after the pack"
+        )
     return kept
 
 

@@ -33,8 +33,9 @@ browser -> web (Django) -> queue (Redis) -> worker: pack -> archive volume -> wo
 5. After the pack, the worker runs `scripts/fix_archive.py`, as `scripts/unpack.sh` does: if
    omero-cli-transfer packed files under a repeated folder, it moves them back. An archive it
    cannot repair fails the job and is kept for a maintainer.
-   When the archive is ready, the user pastes a new session token for the target, and the unpack
-   starts.
+   When the archive is ready, the unpack starts with the target login from the form. The
+   scheduler keeps that session open during the pack; if it closed anyway (for example, the user
+   logged out of OMERO.web), the job waits for the user to paste a new session token.
 6. After the unpack: a link to the new container in OMERO.web, and a checklist. The user checks
    the result and confirms; the archive is then deleted.
    The archive is a `.zip` file, as in the example settings of the scripts.

@@ -16,7 +16,7 @@ from rq import get_current_job
 
 from jobs import audit
 from jobs.models import InvalidTransition, TransferJob
-from jobs.services import delete_workdir, logout_sessions
+from jobs.services import delete_workdir, logout_sessions, unpack_with_kept_login
 from omero_transfer.containers import archive_md5, find_new_container
 from omero_transfer.errors import SessionExpired
 from omero_transfer.objects import object_type
@@ -109,6 +109,8 @@ def run_pack(job_id: int) -> None:
         job.log("pack cancelled")
         logout_sessions(job)
         delete_workdir(job)
+        return
+    unpack_with_kept_login(job)
 
 
 def run_unpack(job_id: int) -> None:

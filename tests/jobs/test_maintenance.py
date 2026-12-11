@@ -144,6 +144,51 @@ def test_maintain_once_runs_all(monkeypatch):
     assert ran == ["k", "r", "p"]
 
 
+def with_form_target_login(job, status):
+    job.session_dir("target").mkdir(parents=True)
+    TransferJob.objects.filter(pk=job.pk).update(status=status)
+    return reload(job)
+
+
+@pytest.mark.parametrize("status", ["queued", "packing"])
+def test_keepalive_touches_the_target_login_from_the_form(job, omero, status):
+    job = with_form_target_login(job, status)
+
+    maintenance.keepalive_sessions({})
+
+    target = str(job.session_dir("target"))
+    assert (target, ["sessions", "group"]) in omero.calls
+
+
+def test_keepalive_counts_source_and_target_separately(queued, omero):
+    job = with_form_target_login(queued, "queued")
+    omero.alive = False
+    strikes = {}
+
+    assert maintenance.keepalive_sessions(strikes) == 0
+
+    assert strikes == {job.pk: 1, (job.pk, "target"): 1}
+
+
+def test_lost_form_target_login_is_dropped_and_the_pack_goes_on(job, omero):
+    job = with_form_target_login(job, "packing")
+    omero.alive = False
+    strikes = {}
+
+    maintenance.keepalive_sessions(strikes)
+    assert job.session_dir("target").exists()  # one failure may be a network blip
+    maintenance.keepalive_sessions(strikes)
+
+    job = reload(job)
+    assert job.status == "packing"
+    assert not job.session_dir("target").exists()
+    assert strikes == {}
+    assert job.lines.last().text == (
+        "the login to dst.example.org from the form expired; "
+        "log in to the target after the pack"
+    )
+
+
 def test_keepalive_success_resets_strikes(queued, omero):
     strikes = {queued.pk: 1}
 

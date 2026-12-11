@@ -379,6 +379,54 @@ def test_pack_keeps_token_session_open(queued, omero):
     assert "logout" not in omero.commands()
 
 
+@pytest.fixture
+def queued_with_target_login(queued):
+    queued.session_dir("target").mkdir()
+    TransferJob.objects.filter(pk=queued.pk).update(target_user_label="(session token)")
+    queued.refresh_from_db()
+    return queued
+
+
+def test_pack_hands_over_to_unpack_with_the_form_login(
+    queued_with_target_login, omero, enqueued
+):
+    job = queued_with_target_login
+    omero.on_stream = write_archive(job)
+
+    tasks.run_pack(job.pk)
+
+    job = reload(job)
+    assert job.status == "unpacking"
+    assert job.pack_finished_at is not None
+    assert enqueued == [("jobs.tasks.run_unpack", job.pk)]
+    assert job.session_dir("target").is_dir()
+
+
+def test_expired_form_login_falls_back_to_asking(
+    queued_with_target_login, omero, enqueued
+):
+    job = queued_with_target_login
+    omero.on_stream = write_archive(job)
+    tasks.run_pack(job.pk)
+    omero.alive = False  # the target session closed before the unpack started
+
+    tasks.run_unpack(job.pk)
+
+    job = reload(job)
+    assert job.status == "awaiting_target_login"
+    assert "log in to the target again" in job.lines.last().text
+    assert "unpack" not in omero.commands()
+
+
+def test_pack_without_form_login_waits_for_the_user(queued, omero, enqueued):
+    omero.on_stream = write_archive(queued)
+
+    tasks.run_pack(queued.pk)
+
+    assert reload(queued).status == "awaiting_target_login"
+    assert enqueued == []
+
+
 def test_unpack_keeps_token_session_open(unpacking, omero, monkeypatch):
     monkeypatch.setattr(tasks, "find_new_container", lambda *a: ("Dataset", 1))
     TransferJob.objects.filter(pk=unpacking.pk).update(

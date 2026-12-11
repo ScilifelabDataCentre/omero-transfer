@@ -21,7 +21,7 @@ class Command(BaseCommand):
 
     def handle(self, *args, once=False, interval=None, **options):
         interval = interval or settings.TRANSFER_KEEPALIVE_SECONDS
-        strikes: dict[int, int] = {}
+        strikes: dict[int | tuple[int, str], int] = {}
         lost: set[int] = set()
         while True:
             kept = maintenance.keepalive_sessions(strikes)

@@ -159,17 +159,16 @@ def test_plate_warning(source, target, omero, reachable):
     ]
 
 
-def test_success_keeps_source_session_and_logs_out_target(
-    spec, omero, reachable, archive_root
-):
-    checked = run(spec)
+def test_success_keeps_both_sessions(spec, omero, reachable, archive_root):
+    checked = run(spec, target=credentials("token", "", "", TOKEN))
 
     assert isinstance(checked, Checked)
     assert checked.estimated_bytes == 1000
-    assert checked.source_session.exists()
-    assert leftovers(archive_root) == [checked.source_session.name]
-    logouts = [d for d, args in omero.calls if args == ["logout"]]
-    assert logouts and all(d != str(checked.source_session) for d in logouts)
+    assert checked.source_session.exists() and checked.target_session.exists()
+    assert leftovers(archive_root) == sorted(
+        [checked.source_session.name, checked.target_session.name]
+    )
+    assert "logout" not in omero.commands()
 
 
 def test_token_used_as_user_and_password():
@@ -205,7 +204,14 @@ def test_password_not_stored(spec, omero, reachable, user, enqueued):
     from jobs.services import submit_job
 
     checked = run(spec)
-    job = submit_job(user, spec, "alice", checked.source_session, notes=checked.notes)
+    job = submit_job(
+        user,
+        spec,
+        "alice",
+        checked.source_session,
+        target_session=checked.target_session,
+        notes=checked.notes,
+    )
 
     for model in (TransferJob, JobLogLine, AuditEvent):
         for row in model.objects.values():
@@ -215,13 +221,19 @@ def test_password_not_stored(spec, omero, reachable, user, enqueued):
             assert "alice-pw" not in path.read_text(errors="replace")
 
 
-def test_target_token_session_is_not_killed(spec, omero, reachable, archive_root):
-    # Logging out a token login would end the user's OMERO.web session,
-    # and the same token is needed again before unpack.
-    run(spec, target=credentials("token", "", "", TOKEN))
+def test_failed_check_drops_target_token_without_logging_it_out(
+    spec, omero, reachable, archive_root
+):
+    # Logging out a token login would end the user's OMERO.web session.
+    omero.refuse_users.add("alice")
 
-    assert [args for _, args in omero.calls if args == ["logout"]] == []
-    assert len(leftovers(archive_root)) == 1  # only the source session
+    with pytest.raises(PreflightFailed):
+        run(spec, target=credentials("token", "", "", TOKEN))
+
+    logouts = [d for d, args in omero.calls if args == ["logout"]]
+    target_dir = next(d for d, args in omero.calls if TOKEN in args)
+    assert target_dir not in logouts
+    assert leftovers(archive_root) == []
 
 
 def test_space_counts_archives_waiting_to_unpack(

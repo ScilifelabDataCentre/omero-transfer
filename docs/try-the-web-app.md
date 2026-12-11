@@ -93,13 +93,13 @@ Open <http://localhost:8000>, click the **New transfer** tab, and fill in:
 Click **Check and start transfer**. If a box is wrong, the error shows next to it. Otherwise you
 see the transfer's page, and its log grows as the app packs the dataset.
 
-## 7. Log in to the target again, then check the result
+## 7. Check the result
 
-After the pack, the page says **Waiting for you to log in to the target**. The app does not keep
-your target login while it packs, which can take hours with real data. Run step 5 again, paste
-the new token, and click **Log in and unpack**.
+After the pack, the unpack starts by itself with the target token from the form. If that login
+has closed by then, the page says **Waiting for you to log in to the target** instead: run step 5
+again, paste the new token, and click **Log in and unpack**.
 
-A few seconds later the page says **Check the result**, with a link to the new dataset and a
+A few seconds after the unpack starts, the page says **Check the result**, with a link to the new dataset and a
 checklist. The link does not open here, because there is no local OMERO.web. Click
 **I checked it — delete the archive**. The transfer is now `completed`, and the **Transfers**
 tab lists it under **Finished**.

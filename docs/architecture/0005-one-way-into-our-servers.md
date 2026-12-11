@@ -25,8 +25,8 @@ The scripts copy between any two servers, and take a password or a token on eith
 ## Consequences
 
 - Users cannot send data out of our servers with the app.
-- No target password is sent to the app. The re-login before the unpack means getting a new token
-  from our OMERO.web.
+- No target password is sent to the app. A re-login before the unpack, needed only when the
+  session from the form closed, means getting a new token from our OMERO.web.
 - Token sessions are not logged out ([ADR 0003](0003-omero-credentials-are-not-stored.md)), so the
   target session ends when the user logs out of OMERO.web or it is idle for too long.
 - The scripts are unchanged and still work both ways.

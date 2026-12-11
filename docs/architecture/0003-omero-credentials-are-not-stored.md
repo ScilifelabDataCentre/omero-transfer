@@ -23,10 +23,12 @@ The app never stores an OMERO password. It keeps only OMERO sessions.
   OMERO session, in its own `OMERO_SESSIONDIR` on the archive volume. While the job waits in the
   queue, the scheduler touches the session every 2 minutes. If two touches in a row fail, the job
   fails and asks the user to submit it again.
-- **Target:** after the pack, the job waits in a new state, `awaiting_target_login`, until the
-  user logs in to the target again on the job page. The unpack then starts with that session.
-  The target is always one of our servers, and its login is always a session token
-  ([ADR 0005](0005-one-way-into-our-servers.md)).
+- **Target:** the target login is always a session token, on one of our servers
+  ([ADR 0005](0005-one-way-into-our-servers.md)). The job keeps the session from the form, and
+  the scheduler touches it every 2 minutes while the job is queued and packing. After the pack,
+  the unpack starts with it. If it closed anyway, the job waits in a new state,
+  `awaiting_target_login`, until the user logs in to the target again on the job page.
+  (Amended 2026-12-11; before, the user always logged in to the target again after the pack.)
 - A password login is logged out after its pack or unpack, as in the scripts.
 - An SSO token login is never logged out by the app. A token login joins the user's existing
   OMERO session, and logging out ends that session for everyone who joined it: the user's other
@@ -42,8 +44,10 @@ The app never stores an OMERO password. It keeps only OMERO sessions.
   only by the app), and deleted with the archive. For a token login that key is the token itself.
   A key is useless once its session is closed; a token session stays open until the user logs out
   of OMERO.web or it is idle for too long.
-- The user has to come back when the archive is ready. This matches the scripts, which also log
-  in to the target only then.
+- Usually the user enters the target token once, on the form. Keeping that session open also
+  keeps the user's OMERO.web session open for as long as the pack runs. The user has to come back
+  for the target login only if that session closed (for example, they logged out of OMERO.web).
+  The scripts log in to the target only after the pack.
 - There are 8 job states instead of the 7 in Jira.
 - The password is passed with `omero login -w`, as in the scripts. While that command runs, other
   processes in the same container can see it in the process list. Only the app's own processes

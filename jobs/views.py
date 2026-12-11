@@ -67,8 +67,9 @@ def new_transfer(request):
         if earlier:
             return _already_submitted(request, earlier)
         source = form.credentials("source")
+        target = form.credentials("target")
         try:
-            checked = preflight(form.spec(), source, form.credentials("target"))
+            checked = preflight(form.spec(), source, target)
         except PreflightFailed as failed:
             _add_errors(form, failed.errors)
         else:
@@ -78,13 +79,16 @@ def new_transfer(request):
                     replace(form.spec(), estimated_bytes=checked.estimated_bytes),
                     user_label(source.user),
                     checked.source_session,
+                    target_session=checked.target_session,
+                    target_user_label=user_label(target.user),
                     notes=checked.notes,
                     submission_id=submission_id,
                 )
             except AlreadySubmitted as duplicate:
-                # A parallel post of the same form won; this login is not needed.
+                # A parallel post of the same form won; these logins are not needed.
                 spec = form.spec()
                 discard_login(spec.source.cli(checked.source_session), source)
+                discard_login(spec.target.cli(checked.target_session), target)
                 if duplicate.job.owner_id != request.user.pk:
                     form.add_error(None, "This form was already used; reload it.")
                     return render(request, "jobs/new.html", {"form": form})

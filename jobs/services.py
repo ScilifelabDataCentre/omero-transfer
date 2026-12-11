@@ -54,13 +54,16 @@ def submit_job(
     source_user_label: str,
     source_session: Path,
     *,
+    target_session: Path | None = None,
+    target_user_label: str = "",
     notes: list[str] | tuple[str, ...] = (),
     submission_id: uuid.UUID | None = None,
 ):
-    """Queue a job whose preflight passed; ``source_session`` is its live login.
+    """Queue a job whose preflight passed; the sessions are its live logins.
 
-    Raises AlreadySubmitted, and leaves ``source_session`` to the caller, when
-    another request already created a job for ``submission_id``.
+    ``target_session`` is kept for the unpack, which uses it if it is still
+    open then. Raises AlreadySubmitted, and leaves both sessions to the
+    caller, when another request already created a job for ``submission_id``.
     """
     try:
         object_spec = validate_object(spec.object_spec)
@@ -76,6 +79,8 @@ def submit_job(
                 source_group=spec.source_group,
                 target_group=spec.target_group,
                 source_user_label=source_user_label,
+                # Also what keeps a kept token login from being logged out.
+                target_user_label=target_user_label if target_session else "",
                 object_spec=object_spec,
                 merge=spec.merge,
                 estimated_bytes=spec.estimated_bytes,
@@ -93,6 +98,8 @@ def submit_job(
     job.workdir.chmod(0o700)  # mkdir's mode is reduced by the umask
     job.session_dir("source").parent.mkdir()
     Path(source_session).rename(job.session_dir("source"))
+    if target_session is not None:
+        Path(target_session).rename(job.session_dir("target"))
     job.log_many(list(notes))
     audit.record("job_submitted", actor=owner, job=job, object=object_spec)
     queue.enqueue("jobs.tasks.run_pack", job.pk, job_id=job.rq_job_id)
@@ -141,6 +148,24 @@ def provide_target_login(job: TransferJob, actor, creds) -> None:
         raise WrongState("the job was cancelled") from None
     audit.record("target_login", actor=actor, job=job)
     queue.enqueue("jobs.tasks.run_unpack", job.pk, job_id=job.rq_job_id)
+
+
+def unpack_with_kept_login(job: TransferJob) -> bool:
+    """Start the unpack with the target login from the form, if the job kept it.
+
+    The worker's resume finds out whether that session is still open; if it
+    is not, the job goes back to waiting for a target login.
+    """
+    if job.status != "awaiting_target_login" or not job.session_dir("target").exists():
+        return False
+    try:
+        job.move_to("unpacking", rq_job_id=queue.new_job_id())
+    except InvalidTransition:
+        return False  # cancelled, or the user logged in meanwhile
+    job.log(f"unpacking with the login to {job.target} from the form")
+    audit.record("target_login", job=job, reused=True)
+    queue.enqueue("jobs.tasks.run_unpack", job.pk, job_id=job.rq_job_id)
+    return True
 
 
 def cancel_job(job: TransferJob, actor) -> None:
