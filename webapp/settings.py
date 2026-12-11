@@ -141,3 +141,47 @@ RQ_QUEUES = {
         "DEFAULT_TIMEOUT": TRANSFER_JOB_TIMEOUT_SECONDS,
     },
 }
+# Shared by web, worker and scheduler: the login limit and the scheduler's
+# heartbeat must be seen by every process.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": REDIS_URL,
+    },
+}
+
+# Everything goes to stdout, where Compose and Kubernetes collect it. Without
+# this, with DEBUG off, Django sends an error only to mail_admins.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "root": {
+        "handlers": ["console"],
+        "level": os.environ.get("DJANGO_LOG_LEVEL", "INFO"),
+    },
+    "loggers": {
+        "django.request": {
+            "handlers": ["console"],
+            "level": "ERROR",
+            "propagate": False,
+        },
+    },
+}
+
+# Email, for telling users when a transfer needs them. Off when EMAIL_HOST is
+# empty; with DEBUG on, mails are printed instead.
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "25"))
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS") == "1"
+DEFAULT_FROM_EMAIL = os.environ.get(
+    "DEFAULT_FROM_EMAIL", "SciLifeLab OMERO data transfer <noreply@scilifelab.se>"
+)
+if DEBUG and not EMAIL_HOST:
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+TRANSFER_NOTIFY = bool(EMAIL_HOST) or DEBUG
+# Emails are sent by the worker and scheduler, which have no request to build
+# links from.
+TRANSFER_SITE_URL = os.environ.get("TRANSFER_SITE_URL", "http://localhost:8000")

@@ -14,9 +14,10 @@ from django.conf import settings
 from django.utils import timezone
 from rq import get_current_job
 
-from jobs import audit
+from jobs import lifecycle, notify
+from jobs.formatting import human_size
+from jobs.lifecycle import logout_sessions
 from jobs.models import InvalidTransition, TransferJob
-from jobs.services import delete_workdir, logout_sessions, unpack_with_kept_login
 from omero_transfer.containers import archive_md5, find_new_container
 from omero_transfer.errors import SessionExpired
 from omero_transfer.objects import object_type
@@ -79,8 +80,7 @@ def run_pack(job_id: int) -> None:
             if result.returncode != 0
             else "pack finished but wrote no archive; see the log"
         )
-        _fail(job, reason)
-        delete_workdir(job)  # a partial archive is of no use to anyone
+        _fail(job, reason, delete=True)  # a partial archive is of no use to anyone
         return
     # Before the md5: a repair rewrites the archive, and unpack stores its md5.
     if not repair_archive(job):
@@ -105,12 +105,10 @@ def run_pack(job_id: int) -> None:
         job.refresh_from_db(fields=["status", "cancel_requested"])
         if job.status != "packing" or not job.cancel_requested:
             raise
-        job.move_to("cancelled", finished_at=timezone.now())
-        job.log("pack cancelled")
-        logout_sessions(job)
-        delete_workdir(job)
+        lifecycle.cancel(job, note="pack cancelled")
         return
-    unpack_with_kept_login(job)
+    if not lifecycle.unpack_with_kept_login(job):
+        notify.needs_target_login(job)
 
 
 def run_unpack(job_id: int) -> None:
@@ -127,8 +125,7 @@ def run_unpack(job_id: int) -> None:
     try:
         cli.resume(job.target.host)
     except SessionExpired as error:
-        job.move_to("awaiting_target_login")
-        job.log(f"{error}; log in to the target again")
+        lifecycle.wait_for_target_login(job, f"{error}; log in to the target again")
         return
 
     started = TransferJob.objects.filter(
@@ -164,6 +161,7 @@ def run_unpack(job_id: int) -> None:
         new_container_type=found[0] if found else "",
         new_container_id=found[1] if found else None,
     )
+    notify.needs_verification(job)
 
 
 def repair_archive(job: TransferJob) -> bool:
@@ -184,15 +182,6 @@ def repair_archive(job: TransferJob) -> bool:
     )
     job.log_many(result.stdout.splitlines())
     return result.returncode == 0
-
-
-def human_size(size: int) -> str:
-    value = float(size)
-    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
-        if value < 1024 or unit == "TiB":
-            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
-        value /= 1024
-    raise AssertionError("unreachable")
 
 
 def _stream(job, cli, stage, run):
@@ -218,10 +207,7 @@ def _stream(job, cli, stage, run):
         log.flush()
 
     if result.cancelled:
-        job.move_to("cancelled", finished_at=timezone.now())
-        job.log(f"{stage} cancelled")
-        logout_sessions(job)
-        delete_workdir(job)
+        lifecycle.cancel(job, note=f"{stage} cancelled")
         return None
     return result
 
@@ -263,8 +249,6 @@ class _LogBuffer:
         return self.cancelled
 
 
-def _fail(job: TransferJob, message: str) -> None:
+def _fail(job: TransferJob, message: str, *, delete: bool = False) -> None:
     job.refresh_from_db(fields=["status"])
-    job.move_to("failed", error_message=message, finished_at=timezone.now())
-    job.log(message)
-    audit.record("job_failed", job=job, reason=message)
+    lifecycle.fail(job, message, delete=delete)

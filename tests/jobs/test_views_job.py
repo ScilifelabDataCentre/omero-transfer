@@ -299,7 +299,7 @@ def test_job_page_links_back_to_transfers(logged_in, job):
     content = logged_in.get(f"/jobs/{job.pk}").content.decode()
 
     assert '<a class="back" href="/">← Back to transfers</a>' in content
-    assert "Next step: Waiting to start" in content
+    assert "Next step: Starting soon" in content  # nothing queued ahead of it
 
 
 def test_tab_counts_ongoing_and_jobs_that_need_you(logged_in, job):
@@ -387,3 +387,96 @@ def test_target_login_explains_the_token(logged_in, job):
 
     assert 'class="tip"' in content and "obtain a session token here" in content
     assert "Paste a new session token for Target" in content
+
+
+def test_queued_jobs_show_their_place_in_the_queue(logged_in, job):
+    second = _another(job, "queued")
+    someone_else = get_user_model().objects.create_user("mallory", password="x")
+    TransferJob.objects.filter(pk=second.pk).update(owner=someone_else)
+    third = _another(job, "queued")
+
+    content = logged_in.get("/").content.decode()
+
+    assert "Starting soon" in content  # the first queued job
+    assert "Waiting to start (2 ahead)" in content  # behind someone else's job
+    detail = logged_in.get(f"/jobs/{third.pk}").content.decode()
+    assert "Next step: Waiting to start (2 ahead)" in detail
+
+
+def test_pack_progress_while_packing(logged_in, job):
+    job = _make(job, "packing", estimated_bytes=4096)
+    folder = job.workdir / "archive.zip_folder" / "1"
+    folder.mkdir(parents=True)
+    (folder / "img.tif").write_bytes(b"x" * 1024)
+
+    progress = logged_in.get(f"/jobs/{job.pk}/log").json()["progress"]
+
+    assert progress == {"done": 1024, "total": 4096, "text": "about 1.0 KiB of 4.0 KiB"}
+    assert 'id="progress"' in logged_in.get(f"/jobs/{job.pk}").content.decode()
+
+
+def test_pack_progress_while_zipping_and_after(logged_in, job):
+    job = _make(job, "packing")
+    job.workdir.mkdir(parents=True)
+    job.archive_path.write_bytes(b"zip")
+
+    assert logged_in.get(f"/jobs/{job.pk}/log").json()["progress"] == {"zipping": True}
+
+    _make(job, "awaiting_target_login")
+    assert logged_in.get(f"/jobs/{job.pk}/log").json()["progress"] is None
+
+
+def test_pack_progress_without_an_estimate(logged_in, job):
+    job = _make(job, "packing")
+
+    progress = logged_in.get(f"/jobs/{job.pk}/log").json()["progress"]
+
+    assert progress == {"done": 0, "total": None, "text": "0 B so far"}
+
+
+def test_retry_uses_the_kept_target_login(logged_in, job, enqueued):
+    job = with_archive(job, "failed", pack_finished_at="2026-11-30T12:00:00Z")
+    job.session_dir("target").mkdir(parents=True)
+
+    response = logged_in.post(f"/jobs/{job.pk}/retry", follow=True)
+
+    assert reload(job).status == "unpacking"
+    assert enqueued == [("jobs.tasks.run_unpack", job.pk)]
+    assert "Retrying the unpack with your earlier target login." in (
+        response.content.decode()
+    )
+
+
+def test_retry_without_a_kept_login_asks_for_one(logged_in, job):
+    job = with_archive(job, "failed", pack_finished_at="2026-11-30T12:00:00Z")
+
+    response = logged_in.post(f"/jobs/{job.pk}/retry", follow=True)
+
+    assert reload(job).status == "awaiting_target_login"
+    assert "Log in to the target to unpack again." in response.content.decode()
+
+
+def test_finished_list_shows_the_latest_50(logged_in, job, monkeypatch):
+    monkeypatch.setattr(views, "FINISHED_PAGE", 2)
+    _make(job, "completed")
+    for _ in range(2):
+        _another(job, "cancelled")
+
+    response = logged_in.get("/")
+    content = response.content.decode()
+
+    assert len(response.context["finished"]) == 2
+    assert "Finished (3)" in content
+    assert '<a href="?finished=all#finished">Show all 3</a>' in content
+    everything = logged_in.get("/?finished=all")
+    assert len(everything.context["finished"]) == 3
+    assert '<details id="finished" open>' in everything.content.decode()
+
+
+def test_missing_email_is_pointed_out(logged_in, user):
+    assert "Add an email address" in logged_in.get("/").content.decode()
+
+    user.email = "sylvia@example.org"
+    user.save()
+
+    assert "Add an email address" not in logged_in.get("/").content.decode()

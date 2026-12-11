@@ -1,0 +1,7 @@
+{% autoescape off %}Transfer #{{ job.pk }}: {{ job.object_spec }}
+From {{ job.source }} ({{ job.source_group }}) to {{ job.target }} ({{ job.target_group }})
+
+{{ url }}
+
+--
+SciLifeLab OMERO data transfer. You get this email because you started this transfer.{% endautoescape %}

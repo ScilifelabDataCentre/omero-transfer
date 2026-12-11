@@ -138,10 +138,16 @@ def test_maintain_once_runs_all(monkeypatch):
     )
     monkeypatch.setattr(maintenance, "reconcile_with_queue", lambda s: ran.append("r"))
     monkeypatch.setattr(maintenance, "purge_expired", lambda now: ran.append("p") or [])
+    monkeypatch.setattr(
+        maintenance, "remind_before_purge", lambda now: ran.append("m") or []
+    )
+    monkeypatch.setattr(
+        maintenance, "purge_orphan_logins", lambda now: ran.append("o") or []
+    )
 
     call_command("maintain", "--once")
 
-    assert ran == ["k", "r", "p"]
+    assert ran == ["k", "r", "p", "m", "o"]
 
 
 def with_form_target_login(job, status):

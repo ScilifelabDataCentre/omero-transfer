@@ -3,6 +3,7 @@ import zipfile
 import pytest
 
 from jobs import tasks
+from jobs.formatting import human_size
 from jobs.models import AuditEvent, TransferJob
 from omero_transfer.containers import archive_md5
 
@@ -66,7 +67,7 @@ def test_pack_success_records_size_and_md5(queued, omero):
     assert job.archive_md5 == archive_md5(job.archive_path)
     texts = list(job.lines.values_list("text", flat=True))
     assert texts[:2] == ["packing Dataset:1", "done"]
-    assert f"archive size: {tasks.human_size(size)}" in texts
+    assert f"archive size: {human_size(size)}" in texts
     assert omero.commands() == ["sessions", "pack", "logout"]
     assert ["transfer", "pack", "Dataset:1", str(job.archive_path)] in [
         args for _, args in omero.calls

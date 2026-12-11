@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from django.utils import timezone
 
-from jobs import services
+from jobs import lifecycle, services
 from jobs.models import AuditEvent, TransferJob
 from jobs.preflight import Credentials
 from jobs.services import AlreadySubmitted, ArchiveMissing, JobSpec
@@ -129,7 +129,7 @@ def test_kept_login_not_used_after_a_cancel(job, enqueued):
 def test_kept_token_login_is_never_logged_out(job, omero):
     kept_login(job)
 
-    services.logout_sessions(job)
+    lifecycle.logout_sessions(job)
 
     assert "logout" not in omero.commands()
 
@@ -419,7 +419,7 @@ def test_logout_sessions_skips_token_side(job, omero):
     TransferJob.objects.filter(pk=job.pk).update(target_user_label="(session token)")
     job.refresh_from_db()
 
-    services.logout_sessions(job)
+    lifecycle.logout_sessions(job)
 
     logouts = [d for d, args in omero.calls if args == ["logout"]]
     assert logouts == [str(job.session_dir("source"))]

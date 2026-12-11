@@ -4,7 +4,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from jobs import maintenance
+from jobs import health, maintenance
 
 
 class Command(BaseCommand):
@@ -24,9 +24,13 @@ class Command(BaseCommand):
         strikes: dict[int | tuple[int, str], int] = {}
         lost: set[int] = set()
         while True:
+            now = timezone.now()
             kept = maintenance.keepalive_sessions(strikes)
             maintenance.reconcile_with_queue(lost)
-            purged = maintenance.purge_expired(timezone.now())
+            purged = maintenance.purge_expired(now)
+            maintenance.remind_before_purge(now)
+            maintenance.purge_orphan_logins(now)
+            health.beat()
             self.stdout.write(f"kept {kept} sessions alive; purged jobs {purged}")
             if once:
                 return

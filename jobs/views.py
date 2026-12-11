@@ -7,6 +7,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_POST
 
 from jobs import checklist
+from jobs.formatting import human_size
 from jobs.forms import NewTransferForm, TargetLoginForm
 from jobs.models import TransferJob
 from jobs.preflight import PreflightFailed, discard_login, field_errors, preflight
@@ -20,12 +21,12 @@ from jobs.services import (
     retry_unpack,
     submit_job,
 )
-from jobs.tasks import human_size
 from omero_transfer.errors import OmeroError
 from omero_transfer.secrets import user_label
 
 RUNNING = ("queued", "packing", "unpacking")
 LOG_PAGE = 500
+FINISHED_PAGE = 50
 
 
 def _own_job(request, pk) -> TransferJob:
@@ -41,10 +42,21 @@ def job_list(request):
     jobs = TransferJob.objects.filter(owner=request.user).select_related(
         "source", "target"
     )
+    ongoing = list(jobs.ongoing())
+    positions = TransferJob.objects.queue_positions()
+    for job in ongoing:
+        job.ahead = positions.get(job.pk)
+    finished = jobs.finished()
+    show_all = request.GET.get("finished") == "all"
     return render(
         request,
         "jobs/list.html",
-        {"ongoing": jobs.ongoing(), "finished": jobs.finished()},
+        {
+            "ongoing": ongoing,
+            "finished": finished if show_all else finished[:FINISHED_PAGE],
+            "finished_count": finished.count(),
+            "show_all": show_all,
+        },
     )
 
 
@@ -108,6 +120,8 @@ def job_detail(request, pk, target_form=None):
     job = _own_job(request, pk)
     if target_form is None and job.status == "awaiting_target_login":
         target_form = TargetLoginForm()
+    if job.status == "queued":
+        job.ahead = job.queue_ahead()
     return render(
         request,
         "jobs/detail.html",
@@ -142,8 +156,22 @@ def job_log(request, pk):
             ],
             "status": job.status,
             "done": job.status not in RUNNING,
+            "progress": _progress(job),
         }
     )
+
+
+def _progress(job: TransferJob) -> dict | None:
+    progress = job.pack_progress()
+    if progress is None or progress.get("zipping"):
+        return progress
+    done, total = progress["done"], progress["total"]
+    text = (
+        f"about {human_size(done)} of {human_size(total)}"
+        if total
+        else f"{human_size(done)} so far"
+    )
+    return {**progress, "text": text}
 
 
 @require_POST
@@ -153,12 +181,19 @@ def cancel(request, pk):
 
 @require_POST
 def retry(request, pk):
-    return _act(
-        request,
-        _own_job(request, pk),
-        retry_unpack,
-        "Log in to the target to unpack again.",
-    )
+    job = _own_job(request, pk)
+    try:
+        started = retry_unpack(job, request.user)
+    except (WrongState, ArchiveMissing) as error:
+        messages.error(request, str(error))
+    else:
+        messages.success(
+            request,
+            "Retrying the unpack with your earlier target login."
+            if started
+            else "Log in to the target to unpack again.",
+        )
+    return redirect("job_detail", pk=job.pk)
 
 
 @require_POST

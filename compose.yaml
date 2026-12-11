@@ -43,6 +43,12 @@ services:
   scheduler:
     <<: *app
     command: ["python", "manage.py", "maintain"]
+    # Also checks the database, Redis and that a worker is listening.
+    healthcheck:
+      test: ["CMD", "python", "manage.py", "health"]
+      interval: 60s
+      timeout: 20s
+      start_period: 60s
 
   # Integration tests with Java, against the local OMERO:
   #   docker compose --profile omero run --rm --build test

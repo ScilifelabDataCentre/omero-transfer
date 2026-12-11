@@ -21,11 +21,19 @@
   {% endif %}
 
   {% if finished %}
-    <details id="finished">
-      <summary>Finished ({{ finished|length }})</summary>
+    <details id="finished"{% if show_all %} open{% endif %}>
+      <summary>Finished ({{ finished_count }})</summary>
       {% include "jobs/job_table.html" with jobs=finished %}
+      {% if not show_all and finished_count > finished|length %}
+        <p><a href="?finished=all#finished">Show all {{ finished_count }}</a></p>
+      {% endif %}
     </details>
   {% endif %}
+{% endif %}
+
+{% if not user.email %}
+  <p class="muted note">Add an email address to your account to be told when a transfer
+    needs you (ask an administrator).</p>
 {% endif %}
 
 <script>

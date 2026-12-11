@@ -85,6 +85,8 @@ ONGOING = (
     "awaiting_verification",
 )
 NEEDS_YOU = ("awaiting_target_login", "awaiting_verification")
+# Statuses whose archive the retention cleanup deletes after a while.
+RETAINED = ("awaiting_target_login", "awaiting_verification", "failed")
 _RETRYABLE = models.Q(
     status="failed", pack_finished_at__isnull=False, archive_deleted_at__isnull=True
 )
@@ -118,6 +120,16 @@ class TransferJobQuerySet(models.QuerySet):
 
     def finished(self):
         return self.exclude(_ONGOING)
+
+    def needing_user(self):
+        return self.filter(_NEEDS_YOU)
+
+    def queue_positions(self) -> dict[int, int]:
+        """For each queued job, how many queued jobs are ahead of it."""
+        queued = self.filter(status="queued").order_by("created_at", "pk")
+        return {
+            pk: ahead for ahead, pk in enumerate(queued.values_list("pk", flat=True))
+        }
 
     def counts(self) -> dict[str, int]:
         return self.aggregate(
@@ -190,6 +202,9 @@ class TransferJob(models.Model):
     archive_deleted_at = models.DateTimeField(null=True, blank=True)
     # Set on every entry to awaiting_target_login; retention counts from it.
     awaiting_login_since = models.DateTimeField(null=True, blank=True)
+    # When the owner was told the archive will soon be deleted; cleared on
+    # every entry to a status retention counts from, so each wait gets one.
+    reminded_at = models.DateTimeField(null=True, blank=True)
 
     objects = TransferJobQuerySet.as_manager()
 
@@ -221,7 +236,38 @@ class TransferJob(models.Model):
     def next_step(self) -> str:
         if self.retryable:
             return "Retry possible"
+        ahead = getattr(self, "ahead", None)  # set by the views for queued jobs
+        if self.status == "queued" and ahead is not None:
+            return f"Waiting to start ({ahead} ahead)" if ahead else "Starting soon"
         return _NEXT_STEP[self.status]
+
+    def queue_ahead(self) -> int:
+        """How many queued jobs, anyone's, the workers take before this one."""
+        earlier = models.Q(created_at__lt=self.created_at) | models.Q(
+            created_at=self.created_at, pk__lt=self.pk
+        )
+        return TransferJob.objects.filter(earlier, status="queued").count()
+
+    def pack_progress(self) -> dict | None:
+        """How far the pack has got; None when not packing.
+
+        omero transfer pack downloads into ``archive.zip_folder``, then zips
+        it into the archive, and prints nothing per image: the bytes on disk
+        against the estimate are the best measure there is.
+        """
+        if self.status != "packing":
+            return None
+        if self.archive_path.exists():
+            return {"zipping": True}
+        done = 0
+        folder = self.archive_path.with_name(self.archive_path.name + "_folder")
+        for path in folder.rglob("*"):
+            try:
+                if path.is_file():
+                    done += path.stat().st_size
+            except FileNotFoundError:
+                continue  # moved or deleted while counting
+        return {"done": done, "total": self.estimated_bytes}
 
     @property
     def workdir(self) -> Path:
@@ -246,6 +292,8 @@ class TransferJob(models.Model):
             fields.setdefault("cancel_requested", False)  # the run is over
         if status == "awaiting_target_login":
             fields.setdefault("awaiting_login_since", timezone.now())
+        if status in RETAINED:
+            fields.setdefault("reminded_at", None)
         updated = TransferJob.objects.filter(
             pk=self.pk, status=self.status, **(expect or {})
         ).update(status=status, **fields)

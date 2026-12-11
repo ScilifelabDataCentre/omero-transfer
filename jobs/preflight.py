@@ -18,8 +18,8 @@ from django.db.models import Sum
 from django.db.models.functions import Coalesce, Greatest
 from django.views.decorators.debug import sensitive_variables
 
+from jobs.formatting import human_size
 from jobs.models import TransferJob
-from jobs.tasks import human_size
 from omero_transfer.errors import (
     CredentialsRefused,
     GroupMismatch,
@@ -146,7 +146,7 @@ def preflight(spec, source: Credentials, target: Credentials) -> Checked:
         # pack writes the files, zips them, then deletes the files: ~2x at peak.
         # A layout repair then holds the zip, its files and the new zip: ~3x.
         needed = 3 * estimate
-        free = shutil.disk_usage(root).free - _reserved_bytes()
+        free = shutil.disk_usage(root).free - reserved_bytes()
         if needed > free:
             raise PreflightFailed(
                 {
@@ -180,7 +180,7 @@ def preflight(spec, source: Credentials, target: Credentials) -> Checked:
             discard_login(clis["source"], source)
 
 
-def _reserved_bytes() -> int:
+def reserved_bytes() -> int:
     """Space other jobs will still take on the archive volume.
 
     Not yet packed: ~3x the estimate (a layout repair holds the zip, its

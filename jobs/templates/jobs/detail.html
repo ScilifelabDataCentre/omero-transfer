@@ -16,6 +16,12 @@
     </div>
   </div>
   {% if job.error_message %}<p class="errorlist">{{ job.error_message }}</p>{% endif %}
+  {% if job.status == "packing" %}
+    <div class="progress" id="progress">
+      <progress max="1"></progress>
+      <span class="muted" id="progress-text">Packing…</span>
+    </div>
+  {% endif %}
 </div>
 
 {% if job.status == "awaiting_target_login" %}
@@ -99,6 +105,23 @@
     const url = "{% url 'job_log' job.pk %}";
     const page = {{ log_page }};
     let after = 0;
+    // The pack prints nothing per image: the bar compares the bytes written
+    // with the estimate, so it is only a rough guide.
+    function showProgress(progress) {
+      const box = document.getElementById("progress");
+      if (!box || !progress) return;
+      const bar = box.querySelector("progress");
+      const text = document.getElementById("progress-text");
+      if (progress.zipping) {
+        bar.removeAttribute("value");
+        text.textContent = "Zipping the archive…";
+      } else if (progress.total) {
+        bar.value = Math.min(progress.done / progress.total, 1);
+        text.textContent = progress.text + " (estimate)";
+      } else {
+        text.textContent = progress.text;
+      }
+    }
     async function poll() {
       let data;
       try {
@@ -112,6 +135,7 @@
         after = line.id;
       }
       if (data.lines.length) log.scrollTop = log.scrollHeight;
+      showProgress(data.progress);
       if (data.lines.length === page) return poll();
       if (!data.done) setTimeout(poll, 2000);
       else if ({{ running|yesno:"true,false" }}) location.reload();

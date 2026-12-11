@@ -10,13 +10,13 @@ period.
 
 import shutil
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from django.conf import settings
-from django.utils import timezone
 
-from jobs import audit, queue
+from jobs import audit, lifecycle, notify, queue
+from jobs.lifecycle import delete_workdir
 from jobs.models import InvalidTransition, TransferJob
-from jobs.services import delete_workdir, logout_sessions
 from omero_transfer.hosts import host_only
 
 
@@ -89,16 +89,16 @@ def reconcile_with_queue(lost: set[int]) -> None:
     for job in jobs:
         if job.rq_job_id in running:
             continue
-        message = "the worker stopped unexpectedly; see the log"
         try:
-            job.move_to("failed", error_message=message, finished_at=timezone.now())
+            lifecycle.fail(
+                job,
+                "the worker stopped unexpectedly; see the log",
+                logout=True,
+                # A partial pack; a finished one can be retried.
+                delete=job.pack_finished_at is None,
+            )
         except InvalidTransition:
             continue  # it finished meanwhile
-        job.log(message)
-        audit.record("job_failed", job=job, reason=message)
-        logout_sessions(job)
-        if job.pack_finished_at is None:
-            delete_workdir(job)  # a partial pack; a finished one can be retried
     # submit_job and provide_target_login make a job wait a moment before its
     # session and rq id are in place, so only a job lost two rounds running
     # is queued again.
@@ -136,17 +136,18 @@ def _running_jobs():
 def _session_lost(job: TransferJob, server) -> None:
     host = host_only(server.host)
     if job.status == "queued":
-        message = (
+        lifecycle.fail(
+            job,
             f"the session on {host} expired while waiting in the queue; "
-            "submit the transfer again"
+            "submit the transfer again",
+            delete=True,
         )
-        job.move_to("failed", error_message=message, finished_at=timezone.now())
-        job.log(message)
-        audit.record("job_failed", job=job, reason=message)
-        delete_workdir(job)
     else:
-        job.move_to("awaiting_target_login", expect={"unpack_started_at__isnull": True})
-        job.log(f"the session on {host} expired; log in to the target again")
+        lifecycle.wait_for_target_login(
+            job,
+            f"the session on {host} expired; log in to the target again",
+            expect={"unpack_started_at__isnull": True},
+        )
 
 
 # status -> (timestamp the retention period counts from, status afterwards)
@@ -189,6 +190,61 @@ def purge_expired(now: datetime) -> list[int]:
             audit.record("archive_expired", job=job, days=days)
             purged.append(job.pk)
     return purged
+
+
+REMIND_BEFORE = timedelta(days=1)
+
+
+def remind_before_purge(now: datetime) -> list[int]:
+    """Email once when a waiting job's archive is a day from being deleted."""
+    days = settings.TRANSFER_RETENTION_DAYS
+    retention = timedelta(days=days)
+    reminded = []
+    for status, (anchor, _) in _RETENTION.items():
+        due = TransferJob.objects.select_related("owner", "source", "target").filter(
+            status=status,
+            archive_deleted_at__isnull=True,
+            reminded_at__isnull=True,
+            **{
+                f"{anchor}__lt": now - retention + REMIND_BEFORE,
+                f"{anchor}__gte": now - retention,
+            },
+        )
+        for job in due:
+            if status == "failed" and not job.retryable:
+                continue  # nothing the user can do with the archive
+            claimed = TransferJob.objects.filter(
+                pk=job.pk, status=status, reminded_at__isnull=True
+            ).update(reminded_at=now)
+            if claimed:
+                notify.archive_expires(job, getattr(job, anchor) + retention)
+                reminded.append(job.pk)
+    return reminded
+
+
+ORPHAN_LOGIN_AGE = timedelta(minutes=15)
+
+
+def purge_orphan_logins(now: datetime) -> list[str]:
+    """Delete form-check sessions no job took over; returns their names.
+
+    A request that dies between the checks and ``submit_job`` (proxy timeout,
+    restart) leaves its ``preflight-*`` folders behind, holding a session key
+    or a token. Nothing is logged out: a password session idles out in 10
+    minutes, and a token login is never logged out.
+    """
+    root = Path(settings.TRANSFER_ARCHIVE_ROOT)
+    cutoff = (now - ORPHAN_LOGIN_AGE).timestamp()
+    removed = []
+    for folder in root.glob("preflight-*"):
+        try:
+            if folder.stat().st_mtime >= cutoff:
+                continue
+        except FileNotFoundError:
+            continue  # taken over by submit_job meanwhile
+        shutil.rmtree(folder, ignore_errors=True)
+        removed.append(folder.name)
+    return removed
 
 
 def _claim_archive(job: TransferJob, status: str, now: datetime) -> bool:

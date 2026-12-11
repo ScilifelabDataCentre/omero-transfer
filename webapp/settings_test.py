@@ -9,3 +9,7 @@ from .settings import *  # noqa: E402,F403
 
 # Nothing is collected for tests; WhiteNoise would warn about the missing folder.
 STATIC_ROOT = None
+
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+TRANSFER_NOTIFY = True
+TRANSFER_SITE_URL = "https://transfer.example.org"

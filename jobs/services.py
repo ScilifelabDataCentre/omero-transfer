@@ -14,7 +14,8 @@ from pathlib import Path
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from jobs import audit, queue
+from jobs import audit, lifecycle, queue
+from jobs.lifecycle import delete_workdir, unpack_with_kept_login
 from jobs.models import InvalidTransition, OmeroServer, TransferJob
 from omero_transfer.errors import OmeroError
 from omero_transfer.objects import InvalidObject, validate_object
@@ -146,26 +147,7 @@ def provide_target_login(job: TransferJob, actor, creds) -> None:
         # Cancelled right after the claim: the cancel deleted the job folder.
         discard_login()
         raise WrongState("the job was cancelled") from None
-    audit.record("target_login", actor=actor, job=job)
-    queue.enqueue("jobs.tasks.run_unpack", job.pk, job_id=job.rq_job_id)
-
-
-def unpack_with_kept_login(job: TransferJob) -> bool:
-    """Start the unpack with the target login from the form, if the job kept it.
-
-    The worker's resume finds out whether that session is still open; if it
-    is not, the job goes back to waiting for a target login.
-    """
-    if job.status != "awaiting_target_login" or not job.session_dir("target").exists():
-        return False
-    try:
-        job.move_to("unpacking", rq_job_id=queue.new_job_id())
-    except InvalidTransition:
-        return False  # cancelled, or the user logged in meanwhile
-    job.log(f"unpacking with the login to {job.target} from the form")
-    audit.record("target_login", job=job, reused=True)
-    queue.enqueue("jobs.tasks.run_unpack", job.pk, job_id=job.rq_job_id)
-    return True
+    lifecycle.queue_unpack(job, actor=actor)
 
 
 def cancel_job(job: TransferJob, actor) -> None:
@@ -185,15 +167,9 @@ def _cancel_now(job: TransferJob) -> bool:
     if not waiting:
         return False
     try:
-        job.move_to(
-            "cancelled",
-            expect={"unpack_started_at__isnull": True},
-            finished_at=timezone.now(),
-        )
+        lifecycle.cancel(job, expect={"unpack_started_at__isnull": True})
     except InvalidTransition:
         return False
-    logout_sessions(job)
-    delete_workdir(job)
     return True
 
 
@@ -206,7 +182,11 @@ def _ask_worker_to_cancel(job: TransferJob) -> bool:
     )
 
 
-def retry_unpack(job: TransferJob, actor) -> None:
+def retry_unpack(job: TransferJob, actor) -> bool:
+    """Retry a failed unpack; True if it started with the job's kept target login.
+
+    Otherwise the job waits for the user to log in to the target again.
+    """
     _require(job, "failed")
     if job.pack_finished_at is None:
         raise WrongState("the pack did not finish; submit the transfer again")
@@ -232,6 +212,7 @@ def retry_unpack(job: TransferJob, actor) -> None:
         "failed attempt are not removed."
     )
     audit.record("unpack_retried", actor=actor, job=job)
+    return unpack_with_kept_login(job)
 
 
 def confirm_result(job: TransferJob, actor) -> None:
@@ -245,24 +226,6 @@ def confirm_result(job: TransferJob, actor) -> None:
     audit.record("result_confirmed", actor=actor, job=job)
     if not already_deleted:
         audit.record("archive_deleted", actor=actor, job=job)
-
-
-def logout_sessions(job: TransferJob) -> None:
-    """Log out whatever sessions the job still holds; failures are ignored."""
-    for side, server in (("source", job.source), ("target", job.target)):
-        session_dir = job.session_dir(side)
-        if not session_dir.exists() or job.keeps_session_open(side):
-            continue
-        cli = server.cli(session_dir)
-        try:
-            cli.resume(server.host)
-        except OmeroError:
-            continue
-        cli.logout()
-
-
-def delete_workdir(job: TransferJob) -> None:
-    shutil.rmtree(job.workdir, ignore_errors=True)
 
 
 def _require(job: TransferJob, status: str) -> None:
