@@ -83,7 +83,7 @@ class NewTransferForm(forms.Form):
     object_spec = _tip(
         forms.CharField(
             label="What to transfer",
-            help_text="For example Image:19, Dataset:1,4,7 or Image:19-25",
+            help_text="For example Image:19, Dataset:1,4,7, Project:1 or Image:19-25",
             max_length=TransferJob._meta.get_field("object_spec").max_length,
         ),
         "object_spec",
