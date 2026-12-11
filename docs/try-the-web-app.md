@@ -51,7 +51,8 @@ Each line is `row, ID, name, number of images`. Pick a line that ends in `1`, an
 
 ## 4. Add the servers
 
-Open <http://localhost:8000/admin/> and log in with your account from step 2. Next to
+Open <http://localhost:8000> and log in with your account from step 2, then click the
+**Admin** tab. Next to
 **Omero servers**, click **Add**, and add these two. Both point to the same local OMERO: one plays
 another platform's server, the other plays ours.
 

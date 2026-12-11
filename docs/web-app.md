@@ -63,7 +63,8 @@ docker compose exec web python manage.py migrate
 docker compose exec web python manage.py createsuperuser
 ```
 
-Open <http://localhost:8000> and log in. Then, in <http://localhost:8000/admin/>:
+Open <http://localhost:8000> and log in. Then click the **Admin** tab (shown only to staff
+accounts, such as the one `createsuperuser` makes):
 
 - **Omero servers**: add each server users may pick. The **host** can carry a prefix such as
   `ssl://omero.example.org`; the **port** is used only when there is no prefix. **OMERO.web URL** is the

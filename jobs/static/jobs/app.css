@@ -222,5 +222,6 @@ summary { cursor: pointer; font-weight: 700; color: var(--scilife-dark-grey); }
   .wide { display: none; }
   .brand img { height: 1.5rem; }
   .brand-app { display: none; }
-  .tabs { order: 3; width: 100%; }
+  .tabs { order: 3; width: 100%; gap: 0; overflow-x: auto; }
+  .tabs a { padding: .6rem .5rem; font-size: .9rem; white-space: nowrap; }
 }

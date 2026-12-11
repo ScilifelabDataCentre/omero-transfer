@@ -316,7 +316,37 @@ def test_no_tabs_when_logged_out(client, db):
     content = client.get("/accounts/login/").content.decode()
 
     assert 'class="tabs"' not in content
+    assert 'href="/admin/"' not in content
     assert "Log in to SciLifeLab OMERO data transfer" in content
+
+
+@pytest.mark.parametrize("superuser", [True, False])
+def test_admin_tab_shown_to_staff(client, db, superuser):
+    make = get_user_model().objects
+    staff = (
+        make.create_superuser("root", password="x")
+        if superuser
+        else make.create_user("helper", password="x", is_staff=True)
+    )
+    client.force_login(staff)
+
+    content = client.get("/").content.decode()
+
+    assert re.search(r'<nav class="tabs".*<a href="/admin/">Admin</a>', content, re.S)
+
+
+@pytest.mark.parametrize("path", ["/", "/jobs/new", "/jobs/{pk}"])
+def test_admin_tab_hidden_from_ordinary_users(logged_in, job, path):
+    content = logged_in.get(path.format(pk=job.pk)).content.decode()
+
+    assert 'href="/admin/"' not in content
+
+
+def test_ordinary_user_cannot_open_admin(logged_in):
+    response = logged_in.get("/admin/")
+
+    assert response.status_code == 302
+    assert response["Location"].startswith("/admin/login/")
 
 
 @pytest.mark.parametrize("path", ["/", "/jobs/new", "/jobs/{pk}"])

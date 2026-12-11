@@ -24,6 +24,7 @@
             {% if nav_counts.ongoing %}<span class="count" title="Ongoing transfers">{{ nav_counts.ongoing }}</span>{% endif %}
             {% if nav_counts.needs_you %}<span class="badge needs_you">{{ nav_counts.needs_you }} need{{ nav_counts.needs_you|pluralize:"s," }} you</span>{% endif %}
           </a>
+          {% if user.is_staff %}<a href="{% url 'admin:index' %}">Admin</a>{% endif %}
         </nav>
         {% endwith %}
         <form class="inline account" method="post" action="{% url 'logout' %}">{% csrf_token %}
