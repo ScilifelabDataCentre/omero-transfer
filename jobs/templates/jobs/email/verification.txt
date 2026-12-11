@@ -1,0 +1,5 @@
+{% autoescape off %}The unpack into {{ job.target }} is done.
+
+Open the transfer, check your data in OMERO.web, then confirm so the archive is deleted.
+
+{% include "jobs/email/_job.txt" %}{% endautoescape %}

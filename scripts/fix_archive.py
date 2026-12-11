@@ -38,8 +38,11 @@ def recorded_paths(xml_bytes):
 
 
 def folder_files(root):
-    return {PurePosixPath(p.relative_to(root).as_posix())
-            for p in root.rglob("*") if p.is_file()}
+    return {
+        PurePosixPath(p.relative_to(root).as_posix())
+        for p in root.rglob("*")
+        if p.is_file()
+    }
 
 
 def read_archive(src):
@@ -51,15 +54,13 @@ def read_archive(src):
         return (src / TRANSFER_XML).read_bytes(), files
     if src.suffix == ".zip":
         with zipfile.ZipFile(src) as zf:
-            names = {PurePosixPath(n): n for n in zf.namelist()
-                     if not n.endswith("/")}
+            names = {PurePosixPath(n): n for n in zf.namelist() if not n.endswith("/")}
             if TRANSFER_XML not in names:
                 sys.exit(f"{src} has no transfer.xml")
             return zf.read(names[TRANSFER_XML]), set(names)
     if src.suffix == ".tar":
         with tarfile.open(src) as tf:
-            members = {PurePosixPath(m.name): m for m in tf.getmembers()
-                       if m.isfile()}
+            members = {PurePosixPath(m.name): m for m in tf.getmembers() if m.isfile()}
             if TRANSFER_XML not in members:
                 sys.exit(f"{src} has no transfer.xml")
             return tf.extractfile(members[TRANSFER_XML]).read(), set(members)
@@ -114,8 +115,10 @@ def repair(root, repeats):
 def verify(root, paths):
     repeats, missing = classify(paths, folder_files(root))
     if repeats or missing:
-        sys.exit("Repair did not work, still misplaced:\n    "
-                 + "\n    ".join(str(p) for p in [*repeats, *missing]))
+        sys.exit(
+            "Repair did not work, still misplaced:\n    "
+            + "\n    ".join(str(p) for p in [*repeats, *missing])
+        )
 
 
 def main(archive):
@@ -125,8 +128,10 @@ def main(archive):
     repeats, missing = classify(paths, files)
 
     if missing:
-        sys.exit("These files are listed in transfer.xml but are not in the "
-                 "archive:\n    " + "\n    ".join(map(str, missing)))
+        sys.exit(
+            "These files are listed in transfer.xml but are not in the "
+            "archive:\n    " + "\n    ".join(map(str, missing))
+        )
     if not repeats:
         print("Archive layout OK, nothing to repair")
         return
