@@ -76,7 +76,7 @@ You should see something like `e04e8998-978c-4528-acb8-be1c5b92226b`. Copy it.
 
 ## 6. Copy a dataset
 
-Open <http://localhost:8000>, click **New transfer**, and fill in:
+Open <http://localhost:8000>, click the **New transfer** tab, and fill in:
 
 | Box | Type or choose |
 |---|---|
@@ -100,7 +100,8 @@ the new token, and click **Log in and unpack**.
 
 A few seconds later the page says **Check the result**, with a link to the new dataset and a
 checklist. The link does not open here, because there is no local OMERO.web. Click
-**I checked it — delete the archive**. The transfer is now `completed`.
+**I checked it — delete the archive**. The transfer is now `completed`, and the **Transfers**
+tab lists it under **Finished**.
 
 Other things to try: a wrong group or password, **Cancel transfer** during a pack, or Local B as
 the source (it is not in the list).

@@ -26,7 +26,10 @@ browser -> web (Django) -> queue (Redis) -> worker: pack -> archive volume -> wo
    - every object exists and can be read;
    - Plates and Screens get a warning;
    - the estimated archive size fits on the archive volume.
-4. The job page shows the status, the log (secrets masked) and when each stage started and ended.
+4. **Transfers** lists the user's jobs: **Ongoing** (running, or waiting for the user, who is
+   shown first) and, collapsed, **Finished**. Each row shows the status and the next step, and
+   the list updates by itself. Clicking a job opens its page: the status, the log (secrets
+   masked) and when each stage started and ended.
 5. After the pack, the worker runs `scripts/fix_archive.py`, as `scripts/unpack.sh` does: if
    omero-cli-transfer packed files under a repeated folder, it moves them back. An archive it
    cannot repair fails the job and is kept for a maintainer.

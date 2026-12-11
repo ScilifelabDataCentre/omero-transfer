@@ -41,7 +41,19 @@ def job_list(request):
     jobs = TransferJob.objects.filter(owner=request.user).select_related(
         "source", "target"
     )
-    return render(request, "jobs/list.html", {"jobs": jobs})
+    return render(
+        request,
+        "jobs/list.html",
+        {"ongoing": jobs.ongoing(), "finished": jobs.finished()},
+    )
+
+
+def job_statuses(request):
+    """Status of each ongoing job, polled by the Transfers tab to notice changes."""
+    jobs = TransferJob.objects.filter(owner=request.user).ongoing()
+    return JsonResponse(
+        {"jobs": {str(pk): s for pk, s in jobs.values_list("pk", "status")}}
+    )
 
 
 @sensitive_post_parameters("source_password", "source_token", "target_token")
@@ -109,6 +121,7 @@ def job_detail(request, pk, target_form=None):
             "checklist": checklist.CHECKLIST,
             "not_copied": checklist.NOT_COPIED,
             "running": job.status in RUNNING,
+            "log_page": LOG_PAGE,
         },
     )
 

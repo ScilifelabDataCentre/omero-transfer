@@ -75,6 +75,56 @@ class InvalidTransition(Exception):
 
 Side = Literal["source", "target"]
 
+# Running, or waiting for the user; a failed job the user can still retry
+# counts too (see _RETRYABLE).
+ONGOING = (
+    "queued",
+    "packing",
+    "awaiting_target_login",
+    "unpacking",
+    "awaiting_verification",
+)
+NEEDS_YOU = ("awaiting_target_login", "awaiting_verification")
+_RETRYABLE = models.Q(
+    status="failed", pack_finished_at__isnull=False, archive_deleted_at__isnull=True
+)
+_ONGOING = models.Q(status__in=ONGOING) | _RETRYABLE
+_NEEDS_YOU = models.Q(status__in=NEEDS_YOU) | _RETRYABLE
+
+_NEXT_STEP = {
+    "queued": "Waiting to start",
+    "packing": "Packing",
+    "awaiting_target_login": "Log in to the target",
+    "unpacking": "Unpacking",
+    "awaiting_verification": "Check the result",
+    "completed": "Done",
+    "failed": "Failed",
+    "cancelled": "Cancelled",
+}
+
+
+class TransferJobQuerySet(models.QuerySet):
+    def ongoing(self):
+        """Running or waiting for the user; those waiting for the user first."""
+        return self.filter(_ONGOING).order_by(
+            models.Case(
+                models.When(_NEEDS_YOU, then=0),
+                default=1,
+                output_field=models.IntegerField(),
+            ),
+            "-created_at",
+            "-pk",
+        )
+
+    def finished(self):
+        return self.exclude(_ONGOING)
+
+    def counts(self) -> dict[str, int]:
+        return self.aggregate(
+            ongoing=models.Count("pk", filter=_ONGOING),
+            needs_you=models.Count("pk", filter=_NEEDS_YOU),
+        )
+
 
 class TransferJob(models.Model):
     class Status(models.TextChoices):
@@ -141,11 +191,37 @@ class TransferJob(models.Model):
     # Set on every entry to awaiting_target_login; retention counts from it.
     awaiting_login_since = models.DateTimeField(null=True, blank=True)
 
+    objects = TransferJobQuerySet.as_manager()
+
     class Meta:
         ordering = ["-created_at"]
 
     def __str__(self) -> str:
         return f"#{self.pk} {self.object_spec} ({self.status})"
+
+    @property
+    def retryable(self) -> bool:
+        """A failed unpack whose archive the retention cleanup has not deleted."""
+        return (
+            self.status == "failed"
+            and self.pack_finished_at is not None
+            and self.archive_deleted_at is None
+        )
+
+    @property
+    def phase(self) -> str:
+        """running, needs_you, done, failed or cancelled; for badges."""
+        if self.status in NEEDS_YOU or self.retryable:
+            return "needs_you"
+        if self.status in ONGOING:
+            return "running"
+        return {"completed": "done"}.get(self.status, self.status)
+
+    @property
+    def next_step(self) -> str:
+        if self.retryable:
+            return "Retry possible"
+        return _NEXT_STEP[self.status]
 
     @property
     def workdir(self) -> Path:

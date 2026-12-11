@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from django.contrib.auth import get_user_model
 
@@ -42,7 +44,8 @@ def test_list_shows_only_own_jobs(logged_in, job, target, source, db):
 
     response = logged_in.get("/")
 
-    assert list(response.context["jobs"]) == [job]
+    assert list(response.context["ongoing"]) == [job]
+    assert list(response.context["finished"]) == []
     assert b"Image:99" not in response.content
 
 
@@ -219,8 +222,8 @@ def test_target_login_hides_secrets_from_error_reports(logged_in, job):
     assert set(request.sensitive_post_parameters) == {"target_token"}
 
 
-def test_home_explains_the_tool(logged_in):
-    content = logged_in.get("/").content.decode()
+def test_new_transfer_tab_explains_the_tool(logged_in):
+    content = logged_in.get("/jobs/new").content.decode()
 
     assert (
         "Copy images, datasets or projects from another OMERO server into the "
@@ -229,6 +232,102 @@ def test_home_explains_the_tool(logged_in):
     assert "paste a new session token for the target server" in content
     assert "you log in with a session token, not a password" in content
     assert "<details>" in content and "Before you start" in content
+
+
+def _make(job, status, **fields):
+    TransferJob.objects.filter(pk=job.pk).update(status=status, **fields)
+    return reload(job)
+
+
+def _another(job, status, **fields):
+    other = TransferJob.objects.create(
+        owner=job.owner, source=job.source, target=job.target,
+        source_group="g", target_group="g", source_user_label="a",
+        object_spec="Image:7",
+    )  # fmt: skip
+    return _make(other, status, **fields)
+
+
+def test_transfers_tab_splits_ongoing_and_finished(logged_in, job):
+    from django.utils import timezone
+
+    now = timezone.now()
+    waiting = _another(job, "awaiting_target_login")
+    retryable = _another(job, "failed", pack_finished_at=now)
+    gone = _another(job, "failed", pack_finished_at=now, archive_deleted_at=now)
+    done = _another(job, "completed")
+    cancelled = _another(job, "cancelled")
+
+    response = logged_in.get("/")
+
+    ongoing = list(response.context["ongoing"])
+    # Waiting for the user first, then by newest.
+    assert ongoing == [retryable, waiting, job]
+    assert set(response.context["finished"]) == {gone, done, cancelled}
+    content = response.content.decode()
+    assert "Finished (3)" in content
+    assert "Log in to the target" in content and "Retry possible" in content
+    assert 'class="badge needs_you"' in content
+
+
+def test_transfers_tab_empty_state(logged_in):
+    content = logged_in.get("/").content.decode()
+
+    assert "You have no transfers yet." in content
+    assert "Start a new transfer" in content
+
+
+def test_rows_link_to_the_job_page(logged_in, job):
+    content = logged_in.get("/").content.decode()
+
+    assert f'data-href="/jobs/{job.pk}"' in content
+    assert f'<a class="row-link" href="/jobs/{job.pk}">Dataset:1</a>' in content
+
+
+def test_tabs_mark_the_current_page(logged_in, job):
+    def current(path):
+        content = logged_in.get(path).content.decode()
+        return re.findall(r'aria-current="page">\s*(New transfer|Transfers)', content)
+
+    assert current("/") == ["Transfers"]
+    assert current("/jobs/new") == ["New transfer"]
+    assert current(f"/jobs/{job.pk}") == ["Transfers"]
+
+
+def test_job_page_links_back_to_transfers(logged_in, job):
+    content = logged_in.get(f"/jobs/{job.pk}").content.decode()
+
+    assert '<a class="back" href="/">← Back to transfers</a>' in content
+    assert "Next step: Waiting to start" in content
+
+
+def test_tab_counts_ongoing_and_jobs_that_need_you(logged_in, job):
+    _another(job, "awaiting_verification")
+    _another(job, "completed")
+
+    response = logged_in.get("/jobs/new")
+
+    assert response.context["nav_counts"] == {"ongoing": 2, "needs_you": 1}
+    assert "1 needs you" in response.content.decode()
+
+
+def test_no_tabs_when_logged_out(client, db):
+    content = client.get("/accounts/login/").content.decode()
+
+    assert 'class="tabs"' not in content
+
+
+def test_status_endpoint_lists_own_ongoing_jobs(logged_in, job, source, target):
+    _another(job, "completed")
+    stranger = get_user_model().objects.create_user("mallory", password="x")
+    TransferJob.objects.create(
+        owner=stranger, source=source, target=target, source_group="g",
+        target_group="g", source_user_label="m", object_spec="Image:99",
+    )  # fmt: skip
+
+    response = logged_in.get("/jobs/status")
+
+    assert response.json() == {"jobs": {str(job.pk): "queued"}}
 
 
 def test_target_login_explains_the_token(logged_in, job):

@@ -1,36 +1,65 @@
 {% extends "base.html" %}
+{% block title %}Transfers · OMERO transfer{% endblock %}
 {% block content %}
-<h1>Your transfers</h1>
-<p>Copy images, datasets or projects from another OMERO server into the National OMERO Resource (NOR).</p>
-<ol class="steps">
-  <li>Fill in the form.</li>
-  <li>Wait. When we ask, paste a new session token for the target server.</li>
-  <li>Check your data in OMERO.web, then click Confirm.</li>
-</ol>
-<details>
-  <summary>Before you start</summary>
-  <ul>
-    <li>You need an account on both servers.</li>
-    <li>On the target server you log in with a session token, not a password.</li>
-    <li>The group must already exist on the target server.</li>
-    <li>Find the ID in OMERO.web: click the item, look at the right panel.</li>
-  </ul>
-</details>
-<p><a href="{% url 'new_transfer' %}">New transfer</a></p>
-{% if jobs %}
-<table>
-  <tr><th>#</th><th>Objects</th><th>From → to</th><th>Status</th><th>Started</th></tr>
-  {% for job in jobs %}
-  <tr>
-    <td><a href="{% url 'job_detail' job.pk %}">{{ job.pk }}</a></td>
-    <td>{{ job.object_spec }}</td>
-    <td>{{ job.source }} → {{ job.target }}</td>
-    <td class="status">{{ job.get_status_display }}</td>
-    <td>{{ job.created_at|date:"Y-m-d H:i" }}</td>
-  </tr>
-  {% endfor %}
-</table>
+<div class="actions" style="justify-content: space-between">
+  <h1>Transfers</h1>
+  <a class="button primary" href="{% url 'new_transfer' %}">New transfer</a>
+</div>
+
+{% if not ongoing and not finished %}
+  <div class="card empty">
+    <p>You have no transfers yet.</p>
+    <a class="button primary" href="{% url 'new_transfer' %}">Start a new transfer</a>
+  </div>
 {% else %}
-<p>No transfers yet.</p>
+  <h2>Ongoing</h2>
+  {% if ongoing %}
+    {% include "jobs/job_table.html" with jobs=ongoing live=True %}
+  {% else %}
+    <p class="muted">Nothing running or waiting for you.</p>
+  {% endif %}
+
+  {% if finished %}
+    <details id="finished">
+      <summary>Finished ({{ finished|length }})</summary>
+      {% include "jobs/job_table.html" with jobs=finished %}
+    </details>
+  {% endif %}
 {% endif %}
+
+<script>
+  // Open a job by clicking anywhere on its row; the link inside still works
+  // with the keyboard and with middle-click.
+  document.querySelectorAll("tr.clickable").forEach(function (row) {
+    row.addEventListener("click", function (event) {
+      if (event.target.closest("a")) return;
+      location.href = row.dataset.href;
+    });
+  });
+
+  // Reload when an ongoing job changes status, so badges and counts stay right.
+  (function () {
+    const shown = {};
+    document.querySelectorAll("tr[data-ongoing]").forEach(function (row) {
+      shown[row.dataset.id] = row.dataset.status;
+    });
+    if (!Object.keys(shown).length) return;
+    const url = "{% url 'job_statuses' %}";
+    async function poll() {
+      if (!document.hidden) {
+        try {
+          const current = (await (await fetch(url)).json()).jobs;
+          const ids = new Set([...Object.keys(shown), ...Object.keys(current)]);
+          for (const id of ids) {
+            if (shown[id] !== current[id]) return location.reload();
+          }
+        } catch (error) {
+          // Logged out or offline: try again next round.
+        }
+      }
+      setTimeout(poll, 5000);
+    }
+    setTimeout(poll, 5000);
+  })();
+</script>
 {% endblock %}

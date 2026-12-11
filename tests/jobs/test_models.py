@@ -139,3 +139,43 @@ def test_servers_are_not_ours_unless_ticked():
         "Ticked: users can transfer into this server only. "
         "Not ticked: users can transfer from this server only."
     )
+
+
+@pytest.mark.parametrize(
+    ("status", "fields", "phase", "next_step"),
+    [
+        ("queued", {}, "running", "Waiting to start"),
+        ("packing", {}, "running", "Packing"),
+        ("awaiting_target_login", {}, "needs_you", "Log in to the target"),
+        ("unpacking", {}, "running", "Unpacking"),
+        ("awaiting_verification", {}, "needs_you", "Check the result"),
+        ("completed", {}, "done", "Done"),
+        ("cancelled", {}, "cancelled", "Cancelled"),
+        ("failed", {}, "failed", "Failed"),
+        ("failed", {"pack_finished_at": True}, "needs_you", "Retry possible"),
+        (
+            "failed",
+            {"pack_finished_at": True, "archive_deleted_at": True},
+            "failed",
+            "Failed",
+        ),
+    ],
+)
+def test_phase_and_next_step(job, status, fields, phase, next_step):
+    now = timezone.now()
+    TransferJob.objects.filter(pk=job.pk).update(
+        status=status, **{name: now for name in fields}
+    )
+    job.refresh_from_db()
+
+    assert (job.phase, job.next_step) == (phase, next_step)
+    assert TransferJob.objects.ongoing().filter(pk=job.pk).exists() == (
+        phase in ("running", "needs_you")
+    )
+    assert TransferJob.objects.finished().filter(pk=job.pk).exists() == (
+        phase not in ("running", "needs_you")
+    )
+    assert TransferJob.objects.counts() == {
+        "ongoing": int(phase in ("running", "needs_you")),
+        "needs_you": int(phase == "needs_you"),
+    }
