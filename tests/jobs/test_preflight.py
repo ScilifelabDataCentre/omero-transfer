@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from jobs import preflight as pf
@@ -265,3 +267,61 @@ def test_space_falls_back_to_archive_size_without_estimate(
 
     with pytest.raises(PreflightFailed):
         run(spec)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A fake time.monotonic for the preflight and the omero CLI."""
+    now = [1000.0]
+    fake = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr(pf, "time", fake)
+    monkeypatch.setattr("omero_transfer.cli.time", fake)
+    return now
+
+
+TOO_LONG = (
+    "The checks took longer than 40 s. Try again, or transfer fewer objects at a time."
+)
+
+
+def test_deadline_passed_during_logins(spec, omero, reachable, archive_root, clock):
+    def slow(args):
+        clock[0] += 41  # the source login used up the whole budget
+        omero.on_call = None
+
+    omero.on_call = slow
+
+    with pytest.raises(PreflightFailed) as caught:
+        run(spec)
+
+    assert caught.value.errors == {"__all__": TOO_LONG}
+    assert omero.commands() == ["login", "logout"]  # the target never started
+    assert leftovers(archive_root) == []
+
+
+def test_deadline_passed_during_object_check(
+    spec, omero, reachable, archive_root, clock
+):
+    def slow(args):
+        if args[:2] == ["fs", "usage"]:
+            clock[0] += 41
+
+    omero.on_call = slow
+    omero.usage = CommandResult(124, "", "omero timed out after 40 s")
+
+    with pytest.raises(PreflightFailed) as caught:
+        run(spec)
+
+    assert caught.value.errors == {"__all__": TOO_LONG}
+    # The source password login is still logged out after the deadline.
+    assert omero.commands()[-1] == "logout"
+    assert leftovers(archive_root) == []
+
+
+def test_errors_within_the_deadline_stay_on_their_fields(spec, omero, reachable, clock):
+    omero.refuse_users.add("alice")
+
+    with pytest.raises(PreflightFailed) as caught:
+        run(spec)
+
+    assert set(caught.value.errors) == {"source_user"}

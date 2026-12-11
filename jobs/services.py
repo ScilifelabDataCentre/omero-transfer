@@ -7,9 +7,11 @@ session dir, where the worker (and the scheduler's keepalive) pick it up.
 
 import shutil
 import tempfile
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from jobs import audit, queue
@@ -25,6 +27,14 @@ class WrongState(Exception):
 
 class ArchiveMissing(Exception):
     pass
+
+
+class AlreadySubmitted(Exception):
+    """A request with the same form submission created ``job`` first."""
+
+    def __init__(self, job: TransferJob) -> None:
+        super().__init__(f"the form was already submitted as job {job.pk}")
+        self.job = job
 
 
 @dataclass(frozen=True)
@@ -45,25 +55,40 @@ def submit_job(
     source_session: Path,
     *,
     notes: list[str] | tuple[str, ...] = (),
+    submission_id: uuid.UUID | None = None,
 ):
-    """Queue a job whose preflight passed; ``source_session`` is its live login."""
+    """Queue a job whose preflight passed; ``source_session`` is its live login.
+
+    Raises AlreadySubmitted, and leaves ``source_session`` to the caller, when
+    another request already created a job for ``submission_id``.
+    """
     try:
         object_spec = validate_object(spec.object_spec)
     except InvalidObject as error:
         raise ValueError(str(error)) from error
 
-    job = TransferJob.objects.create(
-        owner=owner,
-        source=spec.source,
-        target=spec.target,
-        source_group=spec.source_group,
-        target_group=spec.target_group,
-        source_user_label=source_user_label,
-        object_spec=object_spec,
-        merge=spec.merge,
-        estimated_bytes=spec.estimated_bytes,
-        rq_job_id=queue.new_job_id(),  # saved before the job is queued
-    )
+    try:
+        with transaction.atomic():
+            job = TransferJob.objects.create(
+                owner=owner,
+                source=spec.source,
+                target=spec.target,
+                source_group=spec.source_group,
+                target_group=spec.target_group,
+                source_user_label=source_user_label,
+                object_spec=object_spec,
+                merge=spec.merge,
+                estimated_bytes=spec.estimated_bytes,
+                rq_job_id=queue.new_job_id(),  # saved before the job is queued
+                submission_id=submission_id,
+            )
+    except IntegrityError:
+        if submission_id is None:
+            raise
+        existing = TransferJob.objects.filter(submission_id=submission_id).first()
+        if existing is None:
+            raise
+        raise AlreadySubmitted(existing) from None
     job.workdir.mkdir(mode=0o700, parents=True)
     job.workdir.chmod(0o700)  # mkdir's mode is reduced by the umask
     job.session_dir("source").parent.mkdir()

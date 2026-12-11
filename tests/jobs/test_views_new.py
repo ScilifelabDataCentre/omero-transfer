@@ -3,8 +3,10 @@ import pytest
 from jobs import views
 from jobs.models import OmeroServer, TransferJob
 from jobs.preflight import Checked, PreflightFailed
+from jobs.services import AlreadySubmitted
 
 TOKEN = "0f8fad5b-d9cb-469f-a165-70867728950e"
+SUBMISSION = "6b1e0c2a-3f4d-4e5a-9b8c-7d6e5f4a3b2c"
 
 
 @pytest.fixture
@@ -22,6 +24,7 @@ def form_data(source, target):
         "target_server": target.pk,
         "target_token": TOKEN, "target_group": "dst-lab",
         "object_spec": "Dataset:1", "merge": "on",
+        "submission_id": SUBMISSION,
     }  # fmt: skip
 
 
@@ -129,8 +132,9 @@ def test_valid_submit_redirects_to_job(logged_in, form_data, monkeypatch, tmp_pa
         seen.update(spec=spec, source=source, target=target)
         return Checked(tmp_path, 1000, ["careful"], ["estimated: 1000 B"])
 
-    def submit(owner, spec, label, session, *, notes):
+    def submit(owner, spec, label, session, *, notes, submission_id):
         seen.update(label=label, session=session, notes=notes)
+        seen.update(submission_id=submission_id)
         return TransferJob.objects.create(
             owner=owner, source=spec.source, target=spec.target,
             source_group="g", target_group="g", source_user_label=label,
@@ -150,6 +154,7 @@ def test_valid_submit_redirects_to_job(logged_in, form_data, monkeypatch, tmp_pa
     assert seen["spec"].merge is True and seen["spec"].estimated_bytes is None
     assert seen["label"] == "alice"
     assert seen["notes"] == ["estimated: 1000 B"]
+    assert str(seen["submission_id"]) == SUBMISSION
 
 
 def test_token_label_is_hidden(logged_in, form_data, monkeypatch, tmp_path):
@@ -157,7 +162,7 @@ def test_token_label_is_hidden(logged_in, form_data, monkeypatch, tmp_path):
     labels = []
     monkeypatch.setattr(views, "preflight", lambda *a: Checked(tmp_path, 1, [], []))
 
-    def submit(owner, spec, label, session, *, notes):
+    def submit(owner, spec, label, session, *, notes, submission_id):
         labels.append(label)
         raise RuntimeError("stop here")
 
@@ -216,6 +221,85 @@ def test_new_transfer_hides_secrets_from_error_reports(logged_in, form_data):
 )
 def test_only_login_and_logout_pages_exist(client, db, url):
     assert client.get(url).status_code == 404
+
+
+def test_each_blank_form_gets_its_own_submission_id(logged_in, source, target):
+    first, second = (logged_in.get("/jobs/new") for _ in range(2))
+    first_id = first.context["form"]["submission_id"].value()
+    second_id = second.context["form"]["submission_id"].value()
+
+    assert first_id != second_id
+    assert f'name="submission_id" value="{second_id}"' in second.content.decode()
+
+
+def test_missing_submission_id_is_refused(logged_in, form_data, monkeypatch):
+    del form_data["submission_id"]
+    monkeypatch.setattr(views, "preflight", _never)
+
+    form = logged_in.post("/jobs/new", form_data).context["form"]
+
+    assert set(form.errors) == {"submission_id"}
+
+
+def _never(*args):
+    raise AssertionError("preflight must not run")
+
+
+def test_resubmitted_form_leads_to_its_job(logged_in, form_data, job, monkeypatch):
+    TransferJob.objects.filter(pk=job.pk).update(submission_id=SUBMISSION)
+    monkeypatch.setattr(views, "preflight", _never)
+
+    response = logged_in.post("/jobs/new", form_data, follow=True)
+
+    assert response.redirect_chain == [(f"/jobs/{job.pk}", 302)]
+    assert "This transfer was already submitted." in response.content.decode()
+    assert TransferJob.objects.count() == 1
+
+
+def _lost_to(job):
+    def submit(*args, **kwargs):
+        raise AlreadySubmitted(job)
+
+    return submit
+
+
+def test_parallel_post_discards_its_login(
+    logged_in, form_data, job, monkeypatch, tmp_path
+):
+    session = tmp_path / "preflight-late"
+    session.mkdir()
+    monkeypatch.setattr(views, "preflight", lambda *a: Checked(session, 1, [], []))
+    discarded = []
+    monkeypatch.setattr(views, "submit_job", _lost_to(job))
+    monkeypatch.setattr(
+        views, "discard_login", lambda cli, creds: discarded.append(cli.session_dir)
+    )
+
+    response = logged_in.post("/jobs/new", form_data)
+
+    assert response.status_code == 302
+    assert response["Location"] == f"/jobs/{job.pk}"
+    assert discarded == [session]
+
+
+def test_someone_elses_submission_id_is_not_followed(
+    client, form_data, job, monkeypatch, tmp_path
+):
+    from django.contrib.auth import get_user_model
+
+    other = get_user_model().objects.create_user("mallory", password="x")
+    client.force_login(other)
+    TransferJob.objects.filter(pk=job.pk).update(submission_id=SUBMISSION)
+    monkeypatch.setattr(views, "preflight", lambda *a: Checked(tmp_path, 1, [], []))
+    monkeypatch.setattr(views, "submit_job", _lost_to(job))
+    monkeypatch.setattr(views, "discard_login", lambda cli, creds: None)
+
+    response = client.post("/jobs/new", form_data)
+
+    assert response.status_code == 200
+    assert response.context["form"].non_field_errors() == [
+        "This form was already used; reload it."
+    ]
 
 
 def test_confusing_fields_have_tips(logged_in, source, target):

@@ -9,8 +9,9 @@ from django.views.decorators.http import require_POST
 from jobs import checklist
 from jobs.forms import NewTransferForm, TargetLoginForm
 from jobs.models import TransferJob
-from jobs.preflight import PreflightFailed, field_errors, preflight
+from jobs.preflight import PreflightFailed, discard_login, field_errors, preflight
 from jobs.services import (
+    AlreadySubmitted,
     ArchiveMissing,
     WrongState,
     cancel_job,
@@ -47,23 +48,44 @@ def job_list(request):
 def new_transfer(request):
     form = NewTransferForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
+        submission_id = form.cleaned_data["submission_id"]
+        earlier = TransferJob.objects.filter(
+            owner=request.user, submission_id=submission_id
+        ).first()
+        if earlier:
+            return _already_submitted(request, earlier)
         source = form.credentials("source")
         try:
             checked = preflight(form.spec(), source, form.credentials("target"))
         except PreflightFailed as failed:
             _add_errors(form, failed.errors)
         else:
-            job = submit_job(
-                request.user,
-                replace(form.spec(), estimated_bytes=checked.estimated_bytes),
-                user_label(source.user),
-                checked.source_session,
-                notes=checked.notes,
-            )
+            try:
+                job = submit_job(
+                    request.user,
+                    replace(form.spec(), estimated_bytes=checked.estimated_bytes),
+                    user_label(source.user),
+                    checked.source_session,
+                    notes=checked.notes,
+                    submission_id=submission_id,
+                )
+            except AlreadySubmitted as duplicate:
+                # A parallel post of the same form won; this login is not needed.
+                spec = form.spec()
+                discard_login(spec.source.cli(checked.source_session), source)
+                if duplicate.job.owner_id != request.user.pk:
+                    form.add_error(None, "This form was already used; reload it.")
+                    return render(request, "jobs/new.html", {"form": form})
+                return _already_submitted(request, duplicate.job)
             for warning in checked.warnings:
                 messages.warning(request, warning)
             return redirect("job_detail", pk=job.pk)
     return render(request, "jobs/new.html", {"form": form})
+
+
+def _already_submitted(request, job: TransferJob):
+    messages.info(request, "This transfer was already submitted.")
+    return redirect("job_detail", pk=job.pk)
 
 
 def job_detail(request, pk, target_form=None):

@@ -69,12 +69,14 @@ def test_worker_count_is_the_concurrency_limit():
     assert worker["command"] == ["python", "manage.py", "rqworker", "transfers"]
 
 
-def test_dockerfile_gunicorn_timeout():
-    # A preflight logs in twice and asks OMERO for sizes; 30 s is too short.
+def test_dockerfile_runs_several_gunicorn_processes():
+    # Preflights run inside requests; one process with 4 threads let four of
+    # them block every other page, including /healthz.
     dockerfile = (ROOT / "Dockerfile").read_text()
 
-    assert '"--timeout", "300"' in dockerfile
+    assert re.search(r"^ENV WEB_CONCURRENCY=([2-9]|\d{2,})$", dockerfile, re.MULTILINE)
     assert '"--threads", "4"' in dockerfile
+    assert '"--timeout", "60"' in dockerfile
 
 
 def test_long_running_services_restart_after_a_crash():

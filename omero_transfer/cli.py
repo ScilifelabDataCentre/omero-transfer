@@ -7,6 +7,7 @@ one transfer at a time).
 
 import os
 import subprocess
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,12 +43,16 @@ class CommandResult:
         return "\n".join(part for part in (self.stdout, self.stderr) if part)
 
 
-Runner = Callable[[Sequence[str], Mapping[str, str]], CommandResult]
+# Called as runner(args, env, timeout=seconds).
+Runner = Callable[..., CommandResult]
 
 
 # Short commands only (login, sessions, obj, hql, logout); pack and unpack
 # stream through omero_transfer.stream instead.
 COMMAND_TIMEOUT_SECONDS = 120
+# Logout ignores the deadline, so a late preflight still ends its session.
+LOGOUT_TIMEOUT_SECONDS = 10
+TOO_LATE = "omero timed out: the checks took too long"
 
 
 def subprocess_runner(
@@ -80,12 +85,15 @@ class OmeroCli:
         default_port: int = DEFAULT_PORT,
         runner: Runner = subprocess_runner,
         streamer: Streamer = run_streaming,
+        deadline: float | None = None,
     ) -> None:
+        """``deadline`` is a time.monotonic() value after which no command runs."""
         self.session_dir = session_dir
         self.omero_bin = omero_bin
         self.default_port = default_port
         self.runner = runner
         self.streamer = streamer
+        self.deadline = deadline
         self.logged_in = False
 
     @property
@@ -98,7 +106,15 @@ class OmeroCli:
         }
 
     def run(self, *args: str) -> CommandResult:
-        return self.runner([self.omero_bin, *args], self.env)
+        timeout = float(COMMAND_TIMEOUT_SECONDS)
+        if self.deadline is not None:
+            timeout = min(timeout, self.deadline - time.monotonic())
+            if timeout <= 0:
+                return CommandResult(124, "", TOO_LATE)
+        return self._run(args, timeout)
+
+    def _run(self, args: Sequence[str], timeout: float) -> CommandResult:
+        return self.runner([self.omero_bin, *args], self.env, timeout=timeout)
 
     def login(self, host: str, group: str, user: str, password: str) -> None:
         """Log in once, then switch to ``group`` and check it (common.sh omero_login).
@@ -184,7 +200,7 @@ class OmeroCli:
         if not self.logged_in:
             return
         try:
-            self.run("logout")
+            self._run(["logout"], LOGOUT_TIMEOUT_SECONDS)
         except OSError:
             pass
         finally:

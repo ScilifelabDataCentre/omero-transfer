@@ -1,3 +1,5 @@
+import uuid
+
 from django import forms
 
 from jobs.models import OmeroServer, TransferJob
@@ -74,6 +76,10 @@ def _credentials(data: dict, prefix: str) -> Credentials:
 
 
 class NewTransferForm(forms.Form):
+    # New for every blank form, kept when the form is shown again with errors:
+    # posting the same form twice (reload, or again after a proxy timeout)
+    # leads to the one job it created.
+    submission_id = forms.UUIDField(widget=forms.HiddenInput, initial=uuid.uuid4)
     object_spec = _tip(
         forms.CharField(
             label="What to transfer",

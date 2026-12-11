@@ -16,10 +16,13 @@ class FakeOmero:
         self.stream_lines = []
         self.stream_returncode = 0
         self.on_stream = None  # called with (args) before returning
+        self.on_call = None  # called with (args) by every short command
 
-    def runner(self, args, env):
+    def runner(self, args, env, timeout=None):
         args = list(args)[1:]
         self.calls.append((env["OMERO_SESSIONDIR"], args))
+        if self.on_call:
+            self.on_call(args)
         if args[0] == "login":
             if self.refuse_login or args[args.index("-u") + 1] in self.refuse_users:
                 return CommandResult(1, "", "Password check failed")
@@ -55,12 +58,13 @@ class FakeOmero:
     def install(self, monkeypatch):
         fake = self
 
-        def cli(server, session_dir):
+        def cli(server, session_dir, *, deadline=None):
             return OmeroCli(
                 session_dir,
                 default_port=server.port,
                 runner=fake.runner,
                 streamer=fake.streamer,
+                deadline=deadline,
             )
 
         monkeypatch.setattr("jobs.models.OmeroServer.cli", cli)

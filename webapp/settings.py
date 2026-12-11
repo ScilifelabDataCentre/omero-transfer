@@ -82,8 +82,16 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "webapp.wsgi.application"
 
+# Without this check a missing variable gives each container its own SQLite
+# file: jobs are saved by web but never seen by the worker.
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+if not DATABASE_URL and not DEBUG:
+    raise ImproperlyConfigured("DATABASE_URL must be set when DJANGO_DEBUG is not 1")
+
 DATABASES = {
-    "default": dj_database_url.config(default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}"),
+    "default": dj_database_url.parse(
+        DATABASE_URL or f"sqlite:///{BASE_DIR / 'db.sqlite3'}"
+    ),
 }
 
 _VALIDATORS = "django.contrib.auth.password_validation"
@@ -114,6 +122,9 @@ TRANSFER_JOB_TIMEOUT_SECONDS = int(
     os.environ.get("TRANSFER_JOB_TIMEOUT_SECONDS", "172800")
 )
 TRANSFER_RETENTION_DAYS = int(os.environ.get("TRANSFER_RETENTION_DAYS", "7"))
+# The new-transfer checks run inside the request. This plus a 10 s logout
+# must stay under the proxy's read timeout (60 s for ingress-nginx).
+TRANSFER_PREFLIGHT_SECONDS = int(os.environ.get("TRANSFER_PREFLIGHT_SECONDS", "40"))
 # Two failed touches in a row fail a waiting job, so 2 x this must stay
 # under OMERO's 600 s idle timeout.
 TRANSFER_KEEPALIVE_SECONDS = int(os.environ.get("TRANSFER_KEEPALIVE_SECONDS", "120"))

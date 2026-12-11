@@ -45,9 +45,12 @@ RUN DJANGO_DEBUG=1 python manage.py collectstatic --noinput
 USER 1000
 
 EXPOSE 8000
-# A preflight logs in to two servers and asks OMERO for sizes: allow 300 s,
-# and serve other users meanwhile.
-CMD ["gunicorn", "webapp.wsgi", "--bind", "0.0.0.0:8000", "--timeout", "300", "--threads", "4"]
+# gunicorn reads WEB_CONCURRENCY as --workers: a few slow preflights then
+# cannot block the job pages and /healthz. With --threads, --timeout only
+# restarts a worker process that stopped responding; it does not limit a
+# request. TRANSFER_PREFLIGHT_SECONDS does that.
+ENV WEB_CONCURRENCY=3
+CMD ["gunicorn", "webapp.wsgi", "--bind", "0.0.0.0:8000", "--timeout", "60", "--threads", "4"]
 
 # Tests inside Compose (integration tests need Java and the OMERO network).
 FROM app AS test

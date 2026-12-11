@@ -95,13 +95,15 @@ All settings come from environment variables.
 | `DJANGO_DEBUG` | off | `1` only for local development. |
 | `DJANGO_ALLOWED_HOSTS` | empty | Comma-separated host names of the app. |
 | `DJANGO_HTTPS` | off | `1` behind an HTTPS proxy: redirects to HTTPS (except `/healthz`), secure cookies, HSTS for an hour, and trusts the proxy's `X-Forwarded-Proto`. |
-| `DATABASE_URL` | SQLite file | PostgreSQL URL. |
+| `DATABASE_URL` | none | PostgreSQL URL. Required unless `DJANGO_DEBUG=1`, which falls back to a SQLite file. |
 | `REDIS_URL` | `redis://localhost:6379/0` | Queue. |
 | `TRANSFER_ARCHIVE_ROOT` | `/archives` | Archive volume. |
 | `TRANSFER_WORKERS` | `1` | Compose only: number of workers, which is how many transfers run at once. Size it with the archive volume. |
 | `TRANSFER_RETENTION_DAYS` | `7` | An archive is deleted after this many days without a target login, without a confirmation, or after a failure. |
 | `TRANSFER_JOB_TIMEOUT_SECONDS` | `172800` | A pack or unpack that runs longer is stopped. |
 | `TRANSFER_KEEPALIVE_SECONDS` | `120` | How often waiting OMERO sessions are touched. Keep twice this under the OMERO idle timeout (600 s by default). |
+| `TRANSFER_PREFLIGHT_SECONDS` | `40` | Time allowed for the checks run when a transfer is submitted. Keep this plus 10 s under the proxy's read timeout. |
+| `WEB_CONCURRENCY` | `3` | Number of gunicorn processes, each with 4 threads. |
 
 ## Before running it anywhere but your own computer
 
@@ -111,6 +113,10 @@ All settings come from environment variables.
   `python manage.py check --deploy` asks for: `SECURE_HSTS_SECONDS`, `SECURE_SSL_REDIRECT`,
   `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`. The proxy in front must set
   `X-Forwarded-Proto`.
+- Set the proxy's read timeout above `TRANSFER_PREFLIGHT_SECONDS` plus 10 s (50 s with the
+  defaults). The checks for a new transfer run inside the request; a proxy that gives up first
+  shows the user an error while the job is still created. Posting the same form again then
+  leads to that job instead of a second one.
 - Run `migrate` after each new release.
 
 ## Tests

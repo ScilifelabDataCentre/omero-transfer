@@ -2,8 +2,9 @@
 {% block title %}New transfer · OMERO transfer{% endblock %}
 {% block content %}
 <h1>New transfer</h1>
-<form method="post">{% csrf_token %}
+<form method="post">{% csrf_token %}{{ form.submission_id }}
   {{ form.non_field_errors }}
+  {{ form.submission_id.errors }}
   <fieldset><legend>From (source)</legend>
     {% for field in form.source_fields %}{% include "field.html" %}{% endfor %}
   </fieldset>
@@ -13,7 +14,7 @@
   {% with field=form.object_spec %}{% include "field.html" %}{% endwith %}
   {% with field=form.merge %}{% include "field.html" %}{% endwith %}
   <p class="helptext">Submitting checks both servers, your logins and groups, the
-    objects and the free space first. This can take a minute.</p>
+    objects and the free space first. This can take up to a minute.</p>
   <button type="submit">Check and start transfer</button>
 </form>
 {% endblock %}

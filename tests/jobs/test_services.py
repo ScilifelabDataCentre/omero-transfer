@@ -1,3 +1,4 @@
+import uuid
 from pathlib import Path
 
 import pytest
@@ -6,7 +7,7 @@ from django.utils import timezone
 from jobs import services
 from jobs.models import AuditEvent, TransferJob
 from jobs.preflight import Credentials
-from jobs.services import ArchiveMissing, JobSpec
+from jobs.services import AlreadySubmitted, ArchiveMissing, JobSpec
 from omero_transfer.errors import NotGroupMember
 
 PASSWORD = "s3cret-pw"
@@ -20,14 +21,16 @@ def spec(source, target):
     )  # fmt: skip
 
 
-def submit(user, spec, notes=()):
+def submit(user, spec, notes=(), submission_id=None, name="preflight-test"):
     """submit_job after a successful preflight: the source session exists."""
     from django.conf import settings
 
-    session = settings.TRANSFER_ARCHIVE_ROOT / "preflight-test"
+    session = settings.TRANSFER_ARCHIVE_ROOT / name
     session.mkdir()
     (session / "session-file").write_text("key")
-    return services.submit_job(user, spec, "alice", session, notes=notes)
+    return services.submit_job(
+        user, spec, "alice", session, notes=notes, submission_id=submission_id
+    )
 
 
 def at_awaiting_target_login(job):
@@ -87,6 +90,27 @@ def test_submit_logs_notes(user, spec, enqueued):
     job = submit(user, spec, notes=["estimated: 1 KiB"])
 
     assert job.lines.first().text == "estimated: 1 KiB"
+
+
+def test_same_submission_creates_one_job(user, spec, enqueued, archive_root):
+    submission_id = uuid.uuid4()
+    first = submit(user, spec, submission_id=submission_id)
+
+    with pytest.raises(AlreadySubmitted) as caught:
+        submit(user, spec, submission_id=submission_id, name="preflight-second")
+
+    assert caught.value.job == first
+    assert TransferJob.objects.count() == 1
+    assert enqueued == [("jobs.tasks.run_pack", first.pk)]
+    # The losing request's session is left for the caller to log out.
+    assert (archive_root / "preflight-second" / "session-file").exists()
+
+
+def test_submissions_without_id_are_independent(user, spec, enqueued):
+    submit(user, spec)
+    submit(user, spec, name="preflight-second")
+
+    assert TransferJob.objects.count() == 2
 
 
 def test_target_login_moves_to_unpacking(job, user, omero, enqueued):

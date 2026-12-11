@@ -7,6 +7,7 @@ is logged out (the target is logged in again before unpack).
 """
 
 import shutil
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -82,8 +83,26 @@ def field_errors(side: str, error: OmeroError, creds: Credentials) -> dict[str, 
     return {f"{side}_{name}": message}
 
 
+def _too_late(deadline: float) -> PreflightFailed | None:
+    if time.monotonic() < deadline:
+        return None
+    seconds = settings.TRANSFER_PREFLIGHT_SECONDS
+    return PreflightFailed(
+        {
+            "__all__": f"The checks took longer than {seconds} s. Try again, "
+            "or transfer fewer objects at a time."
+        }
+    )
+
+
 @sensitive_variables("source", "target")
 def preflight(spec, source: Credentials, target: Credentials) -> Checked:
+    """Check both servers, logins, groups, objects and space, within a deadline.
+
+    The deadline keeps the request under the proxy's read timeout: a request
+    the proxy gave up on would still create the job.
+    """
+    deadline = time.monotonic() + settings.TRANSFER_PREFLIGHT_SECONDS
     sides = (
         ("source", spec.source, spec.source_group, source),
         ("target", spec.target, spec.target_group, target),
@@ -103,7 +122,7 @@ def preflight(spec, source: Credentials, target: Credentials) -> Checked:
     for side, server, _, _ in sides:
         session = root / f"preflight-{uuid.uuid4().hex}"
         session.mkdir(mode=0o700)
-        clis[side] = server.cli(session)
+        clis[side] = server.cli(session, deadline=deadline)
 
     passed = False
     try:
@@ -113,14 +132,15 @@ def preflight(spec, source: Credentials, target: Credentials) -> Checked:
             except OmeroError as error:
                 errors.update(field_errors(side, error, creds))
         if errors:
-            raise PreflightFailed(errors)
+            raise _too_late(deadline) or PreflightFailed(errors)
 
         try:
             estimate = object_usage(clis["source"], spec.object_spec)
         except ObjectNotReadable as error:
             raise PreflightFailed({"object_spec": str(error)}) from error
         except OmeroError as error:
-            raise PreflightFailed({"object_spec": mask(str(error))}) from error
+            failed = PreflightFailed({"object_spec": mask(str(error))})
+            raise _too_late(deadline) or failed from error
 
         # pack writes the files, zips them, then deletes the files: ~2x at peak.
         # A layout repair then holds the zip, its files and the new zip: ~3x.
@@ -148,9 +168,9 @@ def preflight(spec, source: Credentials, target: Credentials) -> Checked:
         passed = True
         return Checked(clis["source"].session_dir, estimate, warnings, notes)
     finally:
-        _discard(clis["target"], target)
+        discard_login(clis["target"], target)
         if not passed:
-            _discard(clis["source"], source)
+            discard_login(clis["source"], source)
 
 
 def _reserved_bytes() -> int:
@@ -176,7 +196,8 @@ def _reserved_bytes() -> int:
     return 3 * (to_pack or 0) + (to_unpack or 0)
 
 
-def _discard(cli, creds: Credentials) -> None:
+def discard_login(cli, creds: Credentials) -> None:
+    """Log out (unless it is a token login) and delete the session dir."""
     # Logging out a token login would also end the user's OMERO.web session,
     # which they need again (the same token is entered before unpack).
     if creds.kind != "token":

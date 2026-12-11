@@ -16,7 +16,7 @@ class QueryRunner:
         self.fail = fail
         self.queries = []
 
-    def __call__(self, args, env):
+    def __call__(self, args, env, timeout=None):
         query = args[-1]
         self.queries.append(query)
         self.args = list(args)

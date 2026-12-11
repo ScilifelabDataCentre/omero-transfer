@@ -3,7 +3,14 @@ from pathlib import Path
 
 import pytest
 
-from omero_transfer.cli import CommandResult, OmeroCli, subprocess_runner
+from omero_transfer.cli import (
+    COMMAND_TIMEOUT_SECONDS,
+    LOGOUT_TIMEOUT_SECONDS,
+    TOO_LATE,
+    CommandResult,
+    OmeroCli,
+    subprocess_runner,
+)
 from omero_transfer.errors import (
     CredentialsRefused,
     GroupMismatch,
@@ -23,9 +30,11 @@ class FakeRunner:
     def __init__(self, *results):
         self.results = list(results)
         self.calls = []
+        self.timeouts = []
 
-    def __call__(self, args, env):
+    def __call__(self, args, env, timeout=None):
         self.calls.append((list(args), dict(env)))
+        self.timeouts.append(timeout)
         return self.results.pop(0)
 
 
@@ -207,7 +216,7 @@ def test_runner_timeout_returns_124():
 
 
 def test_logout_swallows_runner_error(tmp_path):
-    def broken(args, env):
+    def broken(args, env, timeout=None):
         raise OSError("omero vanished")
 
     cli = make_cli(tmp_path, broken)
@@ -243,6 +252,47 @@ def test_resume_marks_logged_in_so_logout_runs(tmp_path):
 def test_is_alive(tmp_path):
     assert make_cli(tmp_path, FakeRunner(ok())).is_alive() is True
     assert make_cli(tmp_path, FakeRunner(fail("x"))).is_alive() is False
+
+
+def test_commands_get_the_default_timeout_without_deadline(tmp_path):
+    runner = FakeRunner(ok())
+    make_cli(tmp_path, runner).run("sessions", "group")
+
+    assert runner.timeouts == [COMMAND_TIMEOUT_SECONDS]
+
+
+def test_commands_get_only_the_time_left_before_the_deadline(tmp_path, monkeypatch):
+    monkeypatch.setattr("omero_transfer.cli.time.monotonic", lambda: 1000.0)
+    runner = FakeRunner(ok())
+    cli = OmeroCli(tmp_path / "job", runner=runner, deadline=1030.0)
+
+    cli.run("sessions", "group")
+
+    assert runner.timeouts == [30.0]
+
+
+def test_no_command_runs_after_the_deadline(tmp_path, monkeypatch):
+    monkeypatch.setattr("omero_transfer.cli.time.monotonic", lambda: 1000.0)
+    runner = FakeRunner()
+    cli = OmeroCli(tmp_path / "job", runner=runner, deadline=999.0)
+
+    result = cli.run("sessions", "group")
+
+    assert result.returncode == 124
+    assert result.stderr == TOO_LATE
+    assert runner.calls == []
+
+
+def test_logout_runs_after_the_deadline(tmp_path, monkeypatch):
+    monkeypatch.setattr("omero_transfer.cli.time.monotonic", lambda: 1000.0)
+    runner = FakeRunner(ok())
+    cli = OmeroCli(tmp_path / "job", runner=runner, deadline=999.0)
+    cli.logged_in = True
+
+    cli.logout()
+
+    assert runner.calls[0][0] == ["omero", "logout"]
+    assert runner.timeouts == [LOGOUT_TIMEOUT_SECONDS]
 
 
 def test_select_group_treats_non_ascii_digits_as_name(tmp_path):

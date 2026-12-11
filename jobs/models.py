@@ -65,8 +65,8 @@ class OmeroServer(models.Model):
     def effective_port(self) -> int:
         return host_port(self.host, self.port)
 
-    def cli(self, session_dir: Path) -> OmeroCli:
-        return OmeroCli(session_dir, default_port=self.port)
+    def cli(self, session_dir: Path, *, deadline: float | None = None) -> OmeroCli:
+        return OmeroCli(session_dir, default_port=self.port, deadline=deadline)
 
 
 class InvalidTransition(Exception):
@@ -122,6 +122,8 @@ class TransferJob(models.Model):
     cancel_requested = models.BooleanField(default=False)
     error_message = models.TextField(blank=True)
     rq_job_id = models.CharField(max_length=64, blank=True)
+    # From the new-transfer form; a resubmitted form finds its job by it.
+    submission_id = models.UUIDField(null=True, blank=True, unique=True, editable=False)
 
     estimated_bytes = models.BigIntegerField(null=True, blank=True)
     archive_size_bytes = models.BigIntegerField(null=True, blank=True)

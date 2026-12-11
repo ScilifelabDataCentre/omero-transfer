@@ -6,7 +6,7 @@ from omero_transfer.usage import ObjectNotReadable, object_usage
 
 
 def cli_returning(tmp_path, result, calls):
-    def runner(args, env):
+    def runner(args, env, timeout=None):
         calls.append(list(args))
         return result
 

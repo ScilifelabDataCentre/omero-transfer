@@ -26,6 +26,7 @@ def run(code: str, **env: str) -> subprocess.CompletedProcess:
         "DJANGO_SETTINGS_MODULE": "webapp.settings",
         "DJANGO_SECRET_KEY": "x" * 60,
         "DJANGO_ALLOWED_HOSTS": "transfer.example.org",
+        "DATABASE_URL": "sqlite://:memory:",
         **env,
     }
     return subprocess.run(
