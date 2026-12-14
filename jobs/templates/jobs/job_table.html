@@ -1,0 +1,16 @@
+<div class="table-wrap">
+<table>
+  <tr><th>#</th><th>What</th><th class="wide">From → to</th><th>Status</th><th>Next step</th><th class="wide">Started</th></tr>
+  {% for job in jobs %}
+  {% url 'job_detail' job.pk as job_url %}
+  <tr class="clickable" data-href="{{ job_url }}" data-id="{{ job.pk }}" data-status="{{ job.status }}"{% if live %} data-ongoing{% endif %}>
+    <td>{{ job.pk }}</td>
+    <td><a class="row-link" href="{{ job_url }}">{{ job.object_spec }}</a></td>
+    <td class="wide">{{ job.source }} → {{ job.target }}</td>
+    <td><span class="badge {{ job.phase }}">{{ job.get_status_display }}</span></td>
+    <td>{{ job.next_step }}</td>
+    <td class="wide">{{ job.created_at|date:"Y-m-d H:i" }}</td>
+  </tr>
+  {% endfor %}
+</table>
+</div>

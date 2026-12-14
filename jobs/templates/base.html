@@ -1,0 +1,55 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Data transfer{% endblock %} · SciLifeLab OMERO</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'jobs/img/favicon-32x32.png' %}">
+  <link rel="icon" type="image/png" sizes="16x16" href="{% static 'jobs/img/favicon-16x16.png' %}">
+  <link rel="stylesheet" href="{% static 'jobs/app.css' %}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="page">
+      <a class="brand" href="{% url 'job_list' %}">
+        <img src="{% static 'jobs/img/scilifelab_omero_logo.svg' %}" alt="SciLifeLab OMERO" width="241" height="32">
+        <span class="brand-app">Data transfer</span>
+      </a>
+      {% if user.is_authenticated %}
+        {% with current=request.resolver_match.url_name %}
+        <nav class="tabs" aria-label="Main">
+          <a href="{% url 'new_transfer' %}"{% if current == "new_transfer" %} aria-current="page"{% endif %}>New transfer</a>
+          <a href="{% url 'job_list' %}"{% if current == "job_list" or current == "job_detail" or current == "job_target_login" %} aria-current="page"{% endif %}>
+            Transfers
+            {% if nav_counts.ongoing %}<span class="count" title="Ongoing transfers">{{ nav_counts.ongoing }}</span>{% endif %}
+            {% if nav_counts.needs_you %}<span class="badge needs_you">{{ nav_counts.needs_you }} need{{ nav_counts.needs_you|pluralize:"s," }} you</span>{% endif %}
+          </a>
+          {% if user.is_staff %}<a href="{% url 'admin:index' %}">Admin</a>{% endif %}
+        </nav>
+        {% endwith %}
+        <form class="inline account" method="post" action="{% url 'logout' %}">{% csrf_token %}
+          <span class="user">{{ user.get_username }}</span>
+          <button type="submit" class="quiet">Log out</button>
+        </form>
+      {% endif %}
+    </div>
+  </header>
+  <main class="page">
+    {% if messages %}
+      <ul class="messages">
+        {% for message in messages %}<li class="{{ message.tags }}">{{ message }}</li>{% endfor %}
+      </ul>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">
+    <div class="page">
+      <p>SciLifeLab OMERO data transfer · Developed and operated by the SciLifeLab Data Centre</p>
+      <nav aria-label="SciLifeLab OMERO">
+        <a href="{{ omero_site_url }}">About SciLifeLab OMERO</a>
+        <a href="{{ omero_docs_url }}">Documentation</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

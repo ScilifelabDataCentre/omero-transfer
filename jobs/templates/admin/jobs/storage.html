@@ -1,0 +1,48 @@
+{% extends "admin/base_site.html" %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Home</a>
+  › <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+  › <a href="{% url 'admin:jobs_transferjob_changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>
+  › Storage and health
+</div>
+{% endblock %}
+{% block content %}
+<div id="content-main">
+  <h2>Health</h2>
+  {% if problems %}
+    <ul class="messagelist">{% for problem in problems %}<li class="error">{{ problem }}</li>{% endfor %}</ul>
+  {% else %}
+    <ul class="messagelist"><li class="success">Database, Redis, scheduler and workers are working.</li></ul>
+  {% endif %}
+  <table>
+    <tr><th>Scheduler's last round</th><td>{% if heartbeat_age is None %}never{% else %}{{ heartbeat_age }} s ago{% endif %}</td></tr>
+    <tr><th>Workers listening</th><td>{% if workers is None %}unknown (Redis unreachable){% else %}{{ workers }}{% endif %}</td></tr>
+  </table>
+
+  <h2>Archive volume</h2>
+  <table>
+    <tr><th>Free</th><td>{{ free }} of {{ total }}</td></tr>
+    <tr><th>Set aside for transfers in progress</th><td>{{ reserved }}</td></tr>
+  </table>
+
+  <h2>Largest archives not yet deleted</h2>
+  {% if largest %}
+    <table>
+      <thead><tr><th>Job</th><th>Owner</th><th>Status</th><th>Size</th></tr></thead>
+      <tbody>
+      {% for job, size in largest %}
+        <tr>
+          <td><a href="{% url 'admin:jobs_transferjob_change' job.pk %}">#{{ job.pk }} {{ job.object_spec }}</a></td>
+          <td>{{ job.owner }}</td>
+          <td>{{ job.get_status_display }}</td>
+          <td>{{ size }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p>No archives on the volume.</p>
+  {% endif %}
+</div>
+{% endblock %}
