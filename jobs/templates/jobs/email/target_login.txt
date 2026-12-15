@@ -1,0 +1,5 @@
+{% autoescape off %}The archive is ready, but your login to {{ job.target }} has expired.
+
+Open the transfer, paste a new session token for {{ job.target }}, and the unpack starts.
+
+{% include "jobs/email/_job.txt" %}{% endautoescape %}

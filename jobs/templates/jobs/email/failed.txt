@@ -1,0 +1,5 @@
+{% autoescape off %}The transfer failed: {{ job.error_message }}
+
+Open the transfer to see the log{% if job.retryable %} and to retry the unpack with the existing archive{% endif %}.
+
+{% include "jobs/email/_job.txt" %}{% endautoescape %}

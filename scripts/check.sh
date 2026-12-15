@@ -49,7 +49,7 @@ check_port "$DST" || failed=1
 
 archive_dir="$(dirname "$ARCHIVE")"
 mkdir -p "$archive_dir"
-info "Free space at $archive_dir (needs roughly the size of the raw data):"
+info "Free space at $archive_dir (needs roughly the size of the raw data, twice that if the archive needs repairing):"
 df -h "$archive_dir" | sed 's/^/    /'
 
 if [[ -e "$ARCHIVE" ]]; then

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Log in{% endblock %}
+{% block content %}
+<div class="card action login">
+  <img src="{% static 'jobs/img/scilifelab_omero_logo.svg' %}" alt="SciLifeLab OMERO" width="271" height="36">
+  <h1>Log in to SciLifeLab OMERO data transfer</h1>
+  <form method="post">{% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for field in form %}{% include "field.html" %}{% endfor %}
+    <button type="submit" class="primary">Log in</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,5 @@
+{% autoescape off %}The archive of this transfer will be deleted on {{ deleted_at|date:"Y-m-d H:i" }} UTC, because it is still waiting for you ({{ job.next_step|lower }}).
+
+Open the transfer to finish it before then.
+
+{% include "jobs/email/_job.txt" %}{% endautoescape %}

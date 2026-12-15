@@ -16,3 +16,6 @@ transfers/
 
 .DS_Store
 db.sqlite3
+.pytest_cache/
+.ruff_cache/
+staticfiles/

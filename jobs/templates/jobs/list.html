@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Transfers{% endblock %}
+{% block content %}
+<div class="page-title">
+  <h1>Transfers</h1>
+  <a class="button primary" href="{% url 'new_transfer' %}">New transfer</a>
+</div>
+
+{% if not ongoing and not finished %}
+  <div class="card empty">
+    <div class="empty-mark" aria-hidden="true">→</div>
+    <p>You have no transfers yet.</p>
+    <a class="button primary" href="{% url 'new_transfer' %}">Start a new transfer</a>
+  </div>
+{% else %}
+  <h2>Ongoing</h2>
+  {% if ongoing %}
+    {% include "jobs/job_table.html" with jobs=ongoing live=True %}
+  {% else %}
+    <p class="muted">Nothing running or waiting for you.</p>
+  {% endif %}
+
+  {% if finished %}
+    <details id="finished"{% if show_all %} open{% endif %}>
+      <summary>Finished ({{ finished_count }})</summary>
+      {% include "jobs/job_table.html" with jobs=finished %}
+      {% if not show_all and finished_count > finished|length %}
+        <p><a href="?finished=all#finished">Show all {{ finished_count }}</a></p>
+      {% endif %}
+    </details>
+  {% endif %}
+{% endif %}
+
+{% if not user.email %}
+  <p class="muted note">Add an email address to your account to be told when a transfer
+    needs you (ask an administrator).</p>
+{% endif %}
+
+<script>
+  // Open a job by clicking anywhere on its row; the link inside still works
+  // with the keyboard and with middle-click.
+  document.querySelectorAll("tr.clickable").forEach(function (row) {
+    row.addEventListener("click", function (event) {
+      if (event.target.closest("a")) return;
+      location.href = row.dataset.href;
+    });
+  });
+
+  // Reload when an ongoing job changes status, so badges and counts stay right.
+  (function () {
+    const shown = {};
+    document.querySelectorAll("tr[data-ongoing]").forEach(function (row) {
+      shown[row.dataset.id] = row.dataset.status;
+    });
+    if (!Object.keys(shown).length) return;
+    const url = "{% url 'job_statuses' %}";
+    async function poll() {
+      if (!document.hidden) {
+        try {
+          const current = (await (await fetch(url)).json()).jobs;
+          const ids = new Set([...Object.keys(shown), ...Object.keys(current)]);
+          for (const id of ids) {
+            if (shown[id] !== current[id]) return location.reload();
+          }
+        } catch (error) {
+          // Logged out or offline: try again next round.
+        }
+      }
+      setTimeout(poll, 5000);
+    }
+    setTimeout(poll, 5000);
+  })();
+</script>
+{% endblock %}
