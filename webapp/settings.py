@@ -26,11 +26,21 @@ ALLOWED_HOSTS = [
     if h.strip()
 ]
 
+# Served under a path such as /transfer: the cluster's gateway strips it, so
+# links, redirects, static files and cookies have to put it back.
+_SCRIPT_NAME = os.environ.get("DJANGO_SCRIPT_NAME", "").strip("/")
+FORCE_SCRIPT_NAME = f"/{_SCRIPT_NAME}" if _SCRIPT_NAME else None
+
+# OMERO.web on the same host uses Django's default names on path /.
+SESSION_COOKIE_NAME = "transfer_sessionid"
+CSRF_COOKIE_NAME = "transfer_csrftoken"
+SESSION_COOKIE_PATH = CSRF_COOKIE_PATH = FORCE_SCRIPT_NAME or "/"
+
 # Behind an HTTPS proxy (the cluster's ingress): one switch for everything
-# `check --deploy` asks for, so none is forgotten.
+# `check --deploy` asks for, so none is forgotten. /healthz is answered before
+# the redirect (webapp.middleware).
 if os.environ.get("DJANGO_HTTPS") == "1":
     SECURE_SSL_REDIRECT = True
-    SECURE_REDIRECT_EXEMPT = [r"^healthz$"]  # health checks use plain HTTP
     # The proxy says whether the browser used HTTPS; without this, every
     # request looks like HTTP and the redirect never ends.
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
@@ -50,6 +60,8 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # First: probes must not meet ALLOWED_HOSTS, the HTTPS redirect or a login.
+    "webapp.middleware.healthz",
     "django.middleware.security.SecurityMiddleware",
     # Serves the admin's styles and icons: gunicorn does not serve static files.
     "whitenoise.middleware.WhiteNoiseMiddleware",
@@ -108,7 +120,9 @@ TIME_ZONE = "UTC"
 USE_I18N = True
 USE_TZ = True
 
-STATIC_URL = "static/"
+# Absolute: gunicorn sets Django up without a script prefix, and WhiteNoise
+# reads (and Django caches) STATIC_URL before the first request.
+STATIC_URL = f"{FORCE_SCRIPT_NAME or ''}/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"  # filled by collectstatic in the Dockerfile
 
 LOGIN_URL = "login"
@@ -128,7 +142,7 @@ TRANSFER_JOB_TIMEOUT_SECONDS = int(
 )
 TRANSFER_RETENTION_DAYS = int(os.environ.get("TRANSFER_RETENTION_DAYS", "7"))
 # The new-transfer checks run inside the request. This plus a 10 s logout
-# must stay under the proxy's read timeout (60 s for ingress-nginx).
+# must stay under the gateway's request timeout (90 s in deploy.jsonnet).
 TRANSFER_PREFLIGHT_SECONDS = int(os.environ.get("TRANSFER_PREFLIGHT_SECONDS", "40"))
 # Two failed touches in a row fail a waiting job, so 2 x this must stay
 # under OMERO's 600 s idle timeout.

@@ -2,6 +2,7 @@ from datetime import timedelta
 
 import pytest
 from django.core import mail
+from django.urls import set_script_prefix
 from django.utils import timezone
 
 from jobs import lifecycle, maintenance, notify
@@ -29,6 +30,24 @@ def test_failure_is_emailed_once(owned):
     assert message.subject == f"Transfer #{owned.pk} failed"
     assert "pack failed (exit 1); see the log" in message.body
     assert f"https://transfer.example.org/jobs/{owned.pk}" in message.body
+
+
+@pytest.fixture
+def under_transfer(settings):
+    # The worker and scheduler run django.setup(), which sets this prefix.
+    settings.TRANSFER_SITE_URL = "https://omero.scilifelab.se/transfer"
+    set_script_prefix("/transfer")
+    yield
+    set_script_prefix("/")
+
+
+def test_link_has_the_prefix_once(owned, under_transfer):
+    lifecycle.fail(owned, "pack failed")
+
+    [message] = mail.outbox
+    link = f"https://omero.scilifelab.se/transfer/jobs/{owned.pk}"
+    assert link in message.body
+    assert "/transfer/transfer/" not in message.body
 
 
 def test_needs_target_login_is_emailed(owned):

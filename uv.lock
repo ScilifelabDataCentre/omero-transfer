@@ -177,6 +177,17 @@ wheels = [
 ]
 
 [[package]]
+name = "gojsonnet"
+version = "0.22.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f6/b4/446bd29ddde73dc1009a836dc9f3644b6722173f3d091bb31238962cbebe/gojsonnet-0.22.0.tar.gz", hash = "sha256:b00f09e019d403fc5fb0e691e043115dd84548e055c018638e22b6b7e9829d09", size = 581887, upload-time = "2026-03-24T16:10:24.206Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ea/90/b2bff4a86c9d3926bf4e4f76d1e19a0305abb411d78e11db11c1166e9028/gojsonnet-0.22.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:342810a282f5f501a45588d0d468ac13327d3d0a33de5182506d1a79b48b4f7e", size = 2125470, upload-time = "2026-03-24T16:09:58.618Z" },
+    { url = "https://files.pythonhosted.org/packages/97/e8/e092f107e9510bcd45e805a544c1a13a2f1d6ce28c882a06de1f0d7ba4c6/gojsonnet-0.22.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:ac7cae7ba9fcaf3c4c2c2377204a6fea8c4bcb6d2e4b2a42b71e6f83bdcf9855", size = 3604954, upload-time = "2026-03-24T16:10:00.437Z" },
+    { url = "https://files.pythonhosted.org/packages/24/ce/1c6f5e50efbc272549e792a7c77554c23b3c6c48017aa51615ef7a6b9124/gojsonnet-0.22.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7645cb88583dd2372f6fd6a99be073333c9c66acd18ce7c686ab836d081c613b", size = 3835228, upload-time = "2026-03-24T16:10:02.349Z" },
+]
+
+[[package]]
 name = "gunicorn"
 version = "27.0.1"
 source = { registry = "https://pypi.org/simple" }
@@ -286,6 +297,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "gojsonnet" },
     { name = "pytest" },
     { name = "pytest-django" },
     { name = "ruff" },
@@ -311,6 +323,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "gojsonnet", specifier = ">=0.22" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-django", specifier = ">=4.9" },
     { name = "ruff", specifier = ">=0.8" },

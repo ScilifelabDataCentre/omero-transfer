@@ -110,7 +110,8 @@ All settings come from environment variables.
 | `DJANGO_SECRET_KEY` | none | Required unless `DJANGO_DEBUG=1`. |
 | `DJANGO_DEBUG` | off | `1` only for local development. |
 | `DJANGO_ALLOWED_HOSTS` | empty | Comma-separated host names of the app. |
-| `DJANGO_HTTPS` | off | `1` behind an HTTPS proxy: redirects to HTTPS (except `/healthz`), secure cookies, HSTS for an hour, and trusts the proxy's `X-Forwarded-Proto`. |
+| `DJANGO_HTTPS` | off | `1` behind an HTTPS proxy: redirects to HTTPS, secure cookies, HSTS for an hour, and trusts the proxy's `X-Forwarded-Proto`. |
+| `DJANGO_SCRIPT_NAME` | empty | Path the app is served under, such as `/transfer`, when the proxy strips it. Links, redirects and static files get it back, and both cookies are limited to it. |
 | `DATABASE_URL` | none | PostgreSQL URL. Required unless `DJANGO_DEBUG=1`, which falls back to a SQLite file. |
 | `DJANGO_LOG_LEVEL` | `INFO` | Level of the log written to standard output. |
 | `REDIS_URL` | `redis://localhost:6379/0` | Queue, and the cache that counts failed logins. |
@@ -119,7 +120,7 @@ All settings come from environment variables.
 | `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` | empty | SMTP login, if the server needs one. |
 | `EMAIL_USE_TLS` | `1` | `0` to send without STARTTLS. |
 | `DEFAULT_FROM_EMAIL` | `SciLifeLab OMERO data transfer <noreply@scilifelab.se>` | Sender of the notifications. |
-| `TRANSFER_SITE_URL` | `http://localhost:8000` | The app's address, for the links in emails. |
+| `TRANSFER_SITE_URL` | `http://localhost:8000` | The app's address, for the links in emails, including `DJANGO_SCRIPT_NAME` (for example `https://omero.scilifelab.se/transfer`). |
 | `TRANSFER_ARCHIVE_ROOT` | `/archives` | Archive volume. |
 | `TRANSFER_WORKERS` | `1` | Compose only: number of workers, which is how many transfers run at once. Size it with the archive volume. |
 | `TRANSFER_RETENTION_DAYS` | `7` | An archive is deleted after this many days without a target login, without a confirmation, or after a failure. |
@@ -146,7 +147,52 @@ All settings come from environment variables.
 - Watch the scheduler's health check (`docker compose ps` shows it as unhealthy), or run
   `python manage.py health` from your monitoring.
 - After 5 failed logins for one username, logins as that user are refused for 15 minutes.
-- Run `migrate` after each new release.
+- Run `migrate` after each new release (in the cluster, Argo CD does it; see below).
+- `/healthz` answers `ok` to any host over plain HTTP, before the host check, the HTTPS
+  redirect and the login, so probes can use the pod IP. The app's cookies are called
+  `transfer_sessionid` and `transfer_csrftoken`, so they never clash with OMERO.web's on the
+  same host.
+
+## Deploying to Kubernetes
+
+The cluster runs the image `ghcr.io/scilifelabdatacentre/omero-transfer:vX.Y.Z`. Pushing a tag
+`vX.Y.Z` that matches the version in `pyproject.toml` runs `.github/workflows/release.yml`, which
+builds the Dockerfile's `app` target for linux/amd64, pushes it under that tag only (never
+`:latest`), and creates the GitHub release.
+
+An Argo CD Application in ddls-k8s-gitops renders [`deploy.jsonnet`](../deploy.jsonnet) with
+these top-level arguments:
+
+| Argument | Example | Meaning |
+|---|---|---|
+| `app` | `transfer-staging` | Prefix of every resource name. |
+| `hostname` | `omero-staging.c3se.chalmers.se` | Public host of the HTTPRoute. |
+| `subPath` | `transfer` | Path the app is served under, without slashes. |
+| `gateway` | `omero-staging-gateway` | Gateway in the `gateway` namespace (listener `https`, or `gatewaySection`). |
+| `imageTag` | `v0.2.0` | Release to run. |
+
+Optional: `gatewaySection` (`https`), `image`, `storageClass` (`cinder-nova`), `archiveSize`
+(`500Gi`), `databaseSize` (`5Gi`).
+
+It renders:
+
+- `web`, `worker` (1 replica: one transfer at a time) and `scheduler` (liveness:
+  `python manage.py health`). All three mount the `archives` volume (ReadWriteOnce) at
+  `/archives`, use pod affinity to stay on its node, and use the Recreate strategy so the old pod
+  lets go of the volume first.
+- `redis` (memory only) and `postgres` (its own volume), each with a Service.
+- An HTTPRoute for `https://<hostname>/<subPath>` that strips the prefix before the request
+  reaches `web`, with a 90 s request timeout.
+- A `migrate` Job that Argo CD runs on every sync, after the database is up and before the new
+  app pods start (sync waves 0, 1 and 2).
+
+The jsonnet sets `DJANGO_SCRIPT_NAME`, `REDIS_URL` and `TRANSFER_ARCHIVE_ROOT`. Everything else
+comes from two objects that ddls-k8s-gitops provides in the same namespace:
+
+| Object | Keys |
+|---|---|
+| ConfigMap `<app>-config` | `DJANGO_HTTPS=1`, `DJANGO_ALLOWED_HOSTS`, `TRANSFER_SITE_URL`, `OMERO_SITE_URL`, `OMERO_DOCS_URL`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` |
+| Secret `<app>-secrets` (a SealedSecret) | `DJANGO_SECRET_KEY`, `DATABASE_URL` (`postgres://transfer:<password>@<app>-postgres:5432/transfer`), `POSTGRES_PASSWORD`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` |
 
 ## Tests
 
