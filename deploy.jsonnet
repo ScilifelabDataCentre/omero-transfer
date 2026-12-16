@@ -135,7 +135,11 @@ function(
       resources: { requests: { cpu: '500m', memory: '2Gi' } },
     }, {
       terminationGracePeriodSeconds: workerTerminationGracePeriodSeconds,
-    }),
+    }) + {
+      // Recreate starts the new pod only after the old one exits, which the
+      // default 10-minute deadline would report as a failed rollout.
+      spec+: { progressDeadlineSeconds: workerTerminationGracePeriodSeconds + 600 },
+    },
 
     archiveUser('scheduler', {
       command: ['python', 'manage.py', 'maintain'],

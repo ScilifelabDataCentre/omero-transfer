@@ -177,8 +177,9 @@ Optional: `gatewaySection` (`https`), `image`, `storageClass` (`cinder-nova`), `
 The worker's shutdown grace period allows the default 48-hour transfer timeout plus five
 minutes for cleanup. If `TRANSFER_JOB_TIMEOUT_SECONDS` is increased, also increase
 `workerTerminationGracePeriodSeconds` above it to leave time for cleanup. A worker rollout can
-wait for an active transfer to finish; node shutdowns with shorter enforced deadlines may still
-interrupt it.
+wait for an active transfer to finish (the worker Deployment's progress deadline is 10 minutes
+longer, so Argo CD shows it as progressing, not degraded); node shutdowns with shorter enforced
+deadlines may still interrupt it.
 
 It renders:
 
