@@ -172,7 +172,13 @@ these top-level arguments:
 | `imageTag` | `v0.2.0` | Release to run. |
 
 Optional: `gatewaySection` (`https`), `image`, `storageClass` (`cinder-nova`), `archiveSize`
-(`500Gi`), `databaseSize` (`5Gi`).
+(`500Gi`), `databaseSize` (`5Gi`), `workerTerminationGracePeriodSeconds` (`173100`).
+
+The worker's shutdown grace period allows the default 48-hour transfer timeout plus five
+minutes for cleanup. If `TRANSFER_JOB_TIMEOUT_SECONDS` is increased, also increase
+`workerTerminationGracePeriodSeconds` above it to leave time for cleanup. A worker rollout can
+wait for an active transfer to finish; node shutdowns with shorter enforced deadlines may still
+interrupt it.
 
 It renders:
 

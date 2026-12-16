@@ -12,6 +12,7 @@ function(
   storageClass='cinder-nova',
   archiveSize='500Gi',
   databaseSize='5Gi',
+  workerTerminationGracePeriodSeconds=173100,
 )
   assert !std.startsWith(subPath, '/') && !std.endsWith(subPath, '/') :
          'subPath is a bare path segment such as "transfer"';
@@ -88,7 +89,7 @@ function(
 
   // web, worker and scheduler all read and write the one archives volume.
   local archiveLabel = { archives: app };
-  local archiveUser(part, container) = deployment(part, {
+  local archiveUser(part, container, podSpec={}) = deployment(part, {
     securityContext: runAsApp,
     affinity: {
       podAffinity: {
@@ -103,7 +104,7 @@ function(
       volumeMounts: [{ name: 'archives', mountPath: '/archives' }],
     } + container],
     volumes: [{ name: 'archives', persistentVolumeClaim: { claimName: name('archives') } }],
-  }, apps, archiveLabel);
+  } + podSpec, apps, archiveLabel);
 
   local tcpProbe(port) = { tcpSocket: { port: port }, periodSeconds: 10 };
 
@@ -132,6 +133,8 @@ function(
       command: ['python', 'manage.py', 'rqworker', 'transfers'],
       // unpack runs the Java importer.
       resources: { requests: { cpu: '500m', memory: '2Gi' } },
+    }, {
+      terminationGracePeriodSeconds: workerTerminationGracePeriodSeconds,
     }),
 
     archiveUser('scheduler', {

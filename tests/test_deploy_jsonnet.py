@@ -158,6 +158,22 @@ def test_one_worker_runs_one_transfer_at_a_time(resources):
     ]
 
 
+def test_worker_has_time_to_finish_a_transfer_on_shutdown(resources):
+    assert pod(resources, "worker")["terminationGracePeriodSeconds"] == 172800 + 300
+    for part in ("web", "scheduler", "redis", "postgres"):
+        assert "terminationGracePeriodSeconds" not in pod(resources, part)
+
+
+def test_worker_shutdown_grace_period_can_be_configured():
+    out = _gojsonnet.evaluate_file(
+        str(ROOT / "deploy.jsonnet"),
+        tla_vars=STAGING,
+        tla_codes={"workerTerminationGracePeriodSeconds": "259500"},
+    )
+    resources = {(r["kind"], r["metadata"]["name"]): r for r in json.loads(out)}
+    assert pod(resources, "worker")["terminationGracePeriodSeconds"] == 259500
+
+
 def test_scheduler_is_checked_with_manage_py_health(resources):
     scheduler = container(resources, "scheduler")
 
