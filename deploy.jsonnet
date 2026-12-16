@@ -10,7 +10,7 @@ function(
   gatewaySection='https',
   image='ghcr.io/scilifelabdatacentre/omero-transfer',
   storageClass='cinder-nova',
-  archiveSize='500Gi',
+  archiveSize='50Gi',
   databaseSize='5Gi',
   workerTerminationGracePeriodSeconds=173100,
 )
