@@ -1,6 +1,6 @@
 [project]
 name = "omero-transfer"
-version = "0.1.0"
+version = "0.2.0"
 description = "Scripts and instructions to transfer data between OMERO instances"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -22,6 +22,7 @@ dev = [
     "pytest>=8",
     "pytest-django>=4.9",
     "ruff>=0.8",
+    "gojsonnet>=0.22",
 ]
 web = [
     "django>=5.2,<5.3",

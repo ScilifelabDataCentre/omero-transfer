@@ -67,8 +67,8 @@ def test_https_switch_turns_everything_on():
     assert values["CSRF_COOKIE_SECURE"] is True
     assert values["SECURE_HSTS_SECONDS"] == 3600
     assert values["SECURE_PROXY_SSL_HEADER"] == ["HTTP_X_FORWARDED_PROTO", "https"]
-    # The cluster's health checks use plain HTTP.
-    assert values["SECURE_REDIRECT_EXEMPT"] == [r"^healthz$"]
+    # Probes are answered before the redirect; see test_script_name.py.
+    assert values["SECURE_REDIRECT_EXEMPT"] == []
 
 
 def test_deploy_check_has_no_https_warnings():

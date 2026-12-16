@@ -29,6 +29,46 @@ def test_ci_actions_are_pinned_to_commit_shas():
     assert all(re.search(r"@[0-9a-f]{40}$", action) for action in actions), actions
 
 
+def _release():
+    import yaml
+
+    return yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
+
+
+def test_release_actions_are_pinned_to_commit_shas():
+    steps = _release()["jobs"]["release"]["steps"]
+    actions = [step["uses"] for step in steps if "uses" in step]
+
+    assert actions
+    assert all(re.search(r"@[0-9a-f]{40}$", action) for action in actions), actions
+
+
+def test_release_pushes_only_the_versioned_amd64_app_image():
+    # Deployments pin vX.Y.Z; a moving :latest is how other images got
+    # overwritten by accident.
+    steps = _release()["jobs"]["release"]["steps"]
+    [build] = [s for s in steps if s.get("uses", "").startswith("docker/build-push")]
+
+    assert build["with"]["target"] == "app"
+    assert build["with"]["platforms"] == "linux/amd64"
+    assert build["with"]["push"] is True
+    assert build["with"]["tags"] == (
+        "ghcr.io/scilifelabdatacentre/omero-transfer:${{ github.ref_name }}"
+    )
+    assert ":latest" not in (ROOT / ".github/workflows/release.yml").read_text()
+
+
+def test_release_publishes_the_image_before_the_release():
+    # A GitHub release must never point at a version that has no image.
+    names = [s.get("name", "") for s in _release()["jobs"]["release"]["steps"]]
+
+    assert names.index("Push the image") < names.index("Create the release")
+
+
+def test_release_may_write_packages():
+    assert _release()["permissions"] == {"contents": "write", "packages": "write"}
+
+
 def test_dockerignore_keeps_env_files_out_of_the_image():
     ignored = (ROOT / ".dockerignore").read_text().splitlines()
 

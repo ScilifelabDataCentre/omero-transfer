@@ -13,7 +13,7 @@ from datetime import datetime
 from django.conf import settings
 from django.core.mail import send_mail
 from django.template.loader import render_to_string
-from django.urls import reverse
+from django.urls import get_script_prefix, reverse
 
 from omero_transfer.secrets import mask
 
@@ -49,7 +49,9 @@ def _send(job, kind: str, **context) -> bool:
     to = job.owner.email
     if not to:
         return False
-    url = settings.TRANSFER_SITE_URL.rstrip("/") + reverse("job_detail", args=[job.pk])
+    # TRANSFER_SITE_URL already ends with the script prefix that reverse() adds.
+    path = reverse("job_detail", args=[job.pk]).removeprefix(get_script_prefix())
+    url = f"{settings.TRANSFER_SITE_URL.rstrip('/')}/{path}"
     subject = _SUBJECTS[kind].format(pk=job.pk, target=job.target)
     body = render_to_string(
         f"jobs/email/{kind}.txt", {"job": job, "url": url, **context}
